@@ -87,7 +87,7 @@ func (s *Service) clearCompleted(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(204)
 }
 
-// jobAction handles pause, retry, and clear for one job.
+// jobAction handles pause, retry, and clear for one job. Clear removes any job that is not active.
 func (s *Service) jobAction(w http.ResponseWriter, r *http.Request) {
 	id, action := r.PathValue("id"), r.PathValue("action")
 	s.mu.Lock()
@@ -113,10 +113,6 @@ func (s *Service) jobAction(w http.ResponseWriter, r *http.Request) {
 	}
 	switch action {
 	case "clear":
-		if j.Status != jobs.Complete {
-			http.Error(w, "only completed jobs can be cleared", 409)
-			return
-		}
 		if s.store.Remove(j.ID) != nil {
 			http.Error(w, "cannot remove job metadata", 500)
 			return

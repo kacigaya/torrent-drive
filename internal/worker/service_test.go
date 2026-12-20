@@ -230,12 +230,12 @@ func TestControlledRefreshStopsAndResumesFromDriveCheckpoint(t *testing.T) {
 	}
 }
 
-func TestClearRemovesOnlyCompletedJobs(t *testing.T) {
+func TestClearRemovesInactiveJobs(t *testing.T) {
 	dir := t.TempDir()
 	store := jobs.Store{Dir: dir}
 	s := New(dir, nil)
-	done1, done2, queued := &jobs.Job{ID: jobs.NewID(), Status: "complete"}, &jobs.Job{ID: jobs.NewID(), Status: "complete"}, &jobs.Job{ID: jobs.NewID(), Status: "queued"}
-	for _, j := range []*jobs.Job{done1, done2, queued} {
+	done1, done2, queued, paused := &jobs.Job{ID: jobs.NewID(), Status: "complete"}, &jobs.Job{ID: jobs.NewID(), Status: "complete"}, &jobs.Job{ID: jobs.NewID(), Status: "queued"}, &jobs.Job{ID: jobs.NewID(), Status: "paused"}
+	for _, j := range []*jobs.Job{done1, done2, queued, paused} {
 		if err := store.Save(j); err != nil {
 			t.Fatal(err)
 		}
@@ -248,8 +248,13 @@ func TestClearRemovesOnlyCompletedJobs(t *testing.T) {
 		s.Handler().ServeHTTP(w, httptest.NewRequest("POST", path, nil))
 		return w.Code
 	}
+	s.active = queued.ID
 	if post("/jobs/"+queued.ID+"/clear") != 409 {
-		t.Fatal("cleared an unfinished job")
+		t.Fatal("cleared the active job")
+	}
+	s.active = ""
+	if post("/jobs/"+paused.ID+"/clear") != 204 {
+		t.Fatal("cannot remove a paused job")
 	}
 	if post("/jobs/"+done1.ID+"/clear") != 204 {
 		t.Fatal("cannot clear a completed job")

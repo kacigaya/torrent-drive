@@ -150,19 +150,32 @@ function JobAction({ job, reload, connected }: { job: Job; reload: () => Promise
   return <Button variant="outline" size="sm" className="shrink-0" loading={pending} disabled={!connected} onClick={perform} aria-label={`${text} ${job.name || "torrent"}`}><Icon aria-hidden="true" />{text}</Button>;
 }
 
-// Clearing removes the job from this list only. The files stay in Google Drive.
+// Clearing removes the job from this list only. Verified files stay in Google Drive.
+// An unfinished job loses its progress, so the first click asks for confirmation.
 function ClearJob({ job, reload, connected }: { job: Job; reload: () => Promise<void>; connected: boolean }) {
   const [pending, setPending] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const unfinished = job.status !== "complete";
+  useEffect(() => {
+    if (!confirming || pending) return;
+    const timer = setTimeout(() => setConfirming(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirming, pending]);
   async function clear() {
+    if (unfinished && !confirming) { setConfirming(true); return; }
     setPending(true);
     try { await api(`/jobs/${encodeURIComponent(job.id)}/clear`, {}); await reload(); }
-    catch (failure) { toastManager.add({ type: "error", title: "Cannot clear transfer", description: message(failure) }); setPending(false); }
+    catch (failure) { toastManager.add({ type: "error", title: unfinished ? "Cannot remove transfer" : "Cannot clear transfer", description: message(failure) }); setPending(false); setConfirming(false); }
   }
+  if (confirming) return <Button variant="destructive-outline" size="sm" className="shrink-0" disabled={!connected || pending} onClick={clear} onBlur={() => { if (!pending) setConfirming(false); }}>
+    <MorphIcon icon={pending ? CHECK_ICON : TRASH_ICON} size={16} reducedMotion="user" />Confirm remove
+  </Button>;
+  const label = unfinished ? "Remove transfer" : "Clear from list";
   return <Tooltip>
-    <TooltipTrigger render={<Button variant="ghost" size="icon-sm" disabled={!connected || pending} onClick={clear} aria-label={`Clear ${job.name || "transfer"} from the list`} />}>
+    <TooltipTrigger render={<Button variant="ghost" size="icon-sm" disabled={!connected || pending} onClick={clear} aria-label={`${unfinished ? "Remove" : "Clear"} ${job.name || "transfer"}${unfinished ? "" : " from the list"}`} />}>
       <MorphIcon icon={pending ? CHECK_ICON : X_ICON} size={16} reducedMotion="user" />
     </TooltipTrigger>
-    <TooltipPopup>Clear from list</TooltipPopup>
+    <TooltipPopup>{label}</TooltipPopup>
   </Tooltip>;
 }
 
@@ -246,12 +259,12 @@ function JobRow({ job, reload, connected }: { job: Job; reload: () => Promise<vo
           {job.files > 0 && <span>· {job.verified_files} of {job.files} {job.files === 1 ? "file" : "files"} verified</span>}
         </p>
       </div>
-      {complete
-        ? <div className="flex shrink-0 items-center gap-1">
-            <Button variant="outline" size="sm" render={newTab(target)}><ExternalLinkIcon aria-hidden="true" />Open<span className="sr-only"> {job.name} in Google Drive</span><NewTabHint /></Button>
-            <ClearJob job={job} reload={reload} connected={connected} />
-          </div>
-        : <JobAction job={job} reload={reload} connected={connected} />}
+      <div className="flex shrink-0 items-center gap-1">
+        {complete
+          ? <Button variant="outline" size="sm" render={newTab(target)}><ExternalLinkIcon aria-hidden="true" />Open<span className="sr-only"> {job.name} in Google Drive</span><NewTabHint /></Button>
+          : <JobAction job={job} reload={reload} connected={connected} />}
+        {job.status !== "running" && <ClearJob job={job} reload={reload} connected={connected} />}
+      </div>
     </div>
     {!complete && job.total_bytes > 0 && <Progress value={percent} className="mt-3" aria-label={`Upload progress for ${job.name || "torrent"}`}><ProgressTrack className="h-1"><ProgressIndicator className="bg-brand" /></ProgressTrack></Progress>}
     {job.error && <p className="mt-2 text-destructive-foreground text-sm">{job.error}</p>}
