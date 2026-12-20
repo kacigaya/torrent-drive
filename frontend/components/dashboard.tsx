@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { MorphIcon, type IconNode } from "morphicons/react";
-import { ArrowDownToLineIcon, FileIcon, UploadIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, FolderOpenIcon, PauseIcon, PlayIcon, RotateCcwIcon } from "lucide-react";
+import { ArrowDownToLineIcon, FileIcon, UploadIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, FolderOpenIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
@@ -154,6 +154,23 @@ function JobAction({ job, reload, connected }: { job: Job; reload: () => Promise
   return <Button variant="outline" size="sm" className="shrink-0" loading={pending} disabled={!connected} onClick={perform} aria-label={`${text} ${job.name || "torrent"}`}><Icon aria-hidden="true" />{text}</Button>;
 }
 
+function SeedAction({ job, reload, connected }: { job: Job; reload: () => Promise<void>; connected: boolean }) {
+  const [pending, setPending] = useState(false);
+  const seeding = Boolean(job.seeding);
+  const text = seeding ? "Stop seeding" : "Seed";
+  async function perform() {
+    setPending(true);
+    const name = job.name || "The torrent";
+    try {
+      await api(`/jobs/${encodeURIComponent(job.id)}/${seeding ? "unseed" : "seed"}`, {}); await reload();
+      toastManager.add({ type: "success", title: seeding ? "Seeding stopped" : "Seeding started", description: seeding ? `${name} no longer uploads to peers.` : `${name} uploads to peers from Google Drive.` });
+    }
+    catch (failure) { toastManager.add({ type: "error", title: seeding ? "Cannot stop seeding" : "Cannot start seeding", description: message(failure) }); }
+    finally { setPending(false); }
+  }
+  return <Button variant="outline" size="sm" className="shrink-0" loading={pending} disabled={!connected} onClick={perform} aria-label={`${text} ${job.name || "torrent"}`}>{seeding ? <SquareIcon aria-hidden="true" /> : <UploadIcon aria-hidden="true" />}<span className="max-sm:sr-only">{text}</span></Button>;
+}
+
 // Clearing removes the job from this list only. Verified files stay in Google Drive.
 // An unfinished job loses its progress, so the first click asks for confirmation.
 function ClearJob({ job, reload, connected }: { job: Job; reload: () => Promise<void>; connected: boolean }) {
@@ -261,11 +278,15 @@ function JobRow({ job, reload, connected }: { job: Job; reload: () => Promise<vo
           <Badge variant={badgeVariant[job.status] ?? "secondary"}>{states[job.status] ?? "Unknown state"}</Badge>
           {job.total_bytes > 0 && <span>{complete ? bytes(job.total_bytes) : `${bytes(job.uploaded_bytes)} of ${bytes(job.total_bytes)}`}</span>}
           {job.files > 0 && <span>· {job.verified_files} of {job.files} {job.files === 1 ? "file" : "files"} verified</span>}
+          {job.seeding && <span>· Seeding, {bytes(job.seeded_bytes ?? 0)} sent</span>}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {complete
-          ? <Button variant="outline" size="sm" render={newTab(target)}><ExternalLinkIcon aria-hidden="true" />Open<span className="sr-only"> {job.name} in Google Drive</span><NewTabHint /></Button>
+          ? <>
+              <SeedAction job={job} reload={reload} connected={connected} />
+              <Button variant="outline" size="sm" render={newTab(target)}><ExternalLinkIcon aria-hidden="true" />Open<span className="sr-only"> {job.name} in Google Drive</span><NewTabHint /></Button>
+            </>
           : <JobAction job={job} reload={reload} connected={connected} />}
         {job.status !== "running" && <ClearJob job={job} reload={reload} connected={connected} />}
       </div>
@@ -378,6 +399,7 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
   const [folderName, setFolderName] = useState(defaultFolder ? "Default Drive folder" : "Choose a folder");
   const [picking, setPicking] = useState(false);
   const [discovery, setDiscovery] = useState(false);
+  const [peerUpload, setPeerUpload] = useState(false);
   const [pending, setPending] = useState(false);
   const [sourceError, setSourceError] = useState("");
   const [submitError, setSubmitError] = useState("");
@@ -387,6 +409,7 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
   const fileRef = useRef<HTMLInputElement>(null);
   const chooseRef = useRef<HTMLButtonElement>(null);
   const discoveryId = useId();
+  const peerUploadId = useId();
   function pick(chosen: File | undefined) {
     setFile(chosen ?? null); setSourceError("");
     if (fileRef.current) fileRef.current.value = "";
@@ -405,9 +428,9 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
     setPending(true);
     try {
       const source = mode === "file" && file ? { torrent: await fileData(file) } : { magnet: magnet.trim() };
-      const job = await api("/jobs", { folder: id, public_discovery: discovery, ...source });
+      const job = await api("/jobs", { folder: id, public_discovery: discovery, peer_upload: peerUpload, ...source });
       if (!record(job) || typeof job.id !== "string") throw new Error("The submission returned no job ID.");
-      setMagnet(""); setFile(null); setDiscovery(false);
+      setMagnet(""); setFile(null); setDiscovery(false); setPeerUpload(false);
       toastManager.add({ type: "success", title: "Transfer added", description: `Files go to ${folderName}.` });
       await reload();
     } catch (error) { setSubmitError(`${message(error)} Check your transfers before you submit again.`); }
@@ -474,6 +497,14 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
             <p className="text-muted-foreground text-xs">Uses DHT and peer exchange. Turn on only for public magnets, never for private trackers.</p>
           </div>
           <Switch id={discoveryId} checked={discovery} onCheckedChange={setDiscovery} disabled={pending} />
+        </div>
+
+        <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
+          <div className="grid gap-1">
+            <Label htmlFor={peerUploadId}>Upload to peers</Label>
+            <p className="text-muted-foreground text-xs">Shares pieces with peers while the transfer runs. Off for private torrents. Uploading can drop peers and slow the download.</p>
+          </div>
+          <Switch id={peerUploadId} checked={peerUpload} onCheckedChange={setPeerUpload} disabled={pending} />
         </div>
 
         <Button type="submit" size="lg" className="w-full" loading={pending}><ArrowDownToLineIcon aria-hidden="true" />Start transfer</Button>

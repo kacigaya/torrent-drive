@@ -19,11 +19,13 @@ import (
 	"github.com/kacigaya/torrent-drive/internal/drive"
 	"github.com/kacigaya/torrent-drive/internal/jobs"
 	"github.com/kacigaya/torrent-drive/internal/swarm"
+	"golang.org/x/time/rate"
 )
 
 // Submission adds one job. Give exactly one of Magnet or Torrent.
 type Submission struct {
 	PublicDiscovery bool   `json:"public_discovery,omitempty"`
+	PeerUpload      bool   `json:"peer_upload,omitempty"`
 	Folder          string `json:"folder"`
 	Magnet          string `json:"magnet,omitempty"`
 	Torrent         []byte `json:"torrent,omitempty"`
@@ -36,8 +38,11 @@ type QbitImport struct {
 }
 
 type Service struct {
-	store jobs.Store
-	drive *drive.Client
+	UploadRate int
+	store      jobs.Store
+	drive      *drive.Client
+	seeds      *seeds
+	uploads    *rate.Limiter
 	// mu guards the store and the active job fields.
 	mu     sync.Mutex
 	active string
@@ -45,7 +50,7 @@ type Service struct {
 }
 
 func New(stateDir string, d *drive.Client) *Service {
-	return &Service{store: jobs.Store{Dir: stateDir}, drive: d}
+	return &Service{store: jobs.Store{Dir: stateDir}, drive: d, seeds: newSeeds(d)}
 }
 
 func (s *Service) save(j *jobs.Job) error {
@@ -57,6 +62,9 @@ func (s *Service) save(j *jobs.Job) error {
 func (s *Service) Submit(req Submission) (*jobs.Job, error) {
 	if !drive.ValidID(req.Folder) || req.Folder == "root" {
 		return nil, errors.New("provide a Google Drive folder ID")
+	}
+	if req.PeerUpload && s.UploadRate <= 0 {
+		return nil, errors.New("peer uploads are off on this worker; start it with --upload-rate")
 	}
 	if (req.Magnet == "") == (len(req.Torrent) == 0) {
 		return nil, errors.New("provide one magnet link or torrent file")
@@ -88,7 +96,7 @@ func (s *Service) Submit(req Submission) (*jobs.Job, error) {
 	if err = s.store.CheckSpace(int64(len(req.Torrent)) + 16<<20); err != nil {
 		return nil, err
 	}
-	j := &jobs.Job{ID: jobs.NewID(), Folder: req.Folder, Magnet: req.Magnet, PublicDiscovery: req.PublicDiscovery, Status: jobs.Queued, Created: time.Now().UTC()}
+	j := &jobs.Job{ID: jobs.NewID(), Folder: req.Folder, Magnet: req.Magnet, PublicDiscovery: req.PublicDiscovery, PeerUpload: req.PeerUpload, Status: jobs.Queued, Created: time.Now().UTC()}
 	if len(req.Torrent) > 0 {
 		if err = s.store.SaveTorrent(j.ID, req.Torrent); err != nil {
 			return nil, err
@@ -133,6 +141,11 @@ func (s *Service) Serve(ctx context.Context, socket string) error {
 	if err = os.Chmod(socket, 0660); err != nil {
 		return err
 	}
+	if s.UploadRate > 0 {
+		s.uploads = rate.NewLimiter(rate.Limit(s.UploadRate<<10), 64<<10)
+	}
+	defer s.seeds.close()
+	go s.resumeSeeding(ctx)
 	server := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
 	done := make(chan error, 1)
 	go func() {
@@ -153,6 +166,59 @@ func (s *Service) Serve(ctx context.Context, socket string) error {
 		return <-done
 	}
 	return errors.New("control socket failed")
+}
+
+func (s *Service) resumeSeeding(ctx context.Context) {
+	s.mu.Lock()
+	list, err := s.store.List()
+	s.mu.Unlock()
+	if err != nil {
+		return
+	}
+	for _, j := range list {
+		if !j.Seeding || ctx.Err() != nil {
+			continue
+		}
+		if err = s.startSeeding(ctx, j.ID); err != nil {
+			log.Printf("job %s: seeding stopped: %v", j.ID, err)
+			s.mu.Lock()
+			if current, _ := s.store.Find(j.ID); current != nil {
+				current.Seeding, current.Error = false, "Seeding stopped: "+err.Error()
+				s.store.Save(current)
+			}
+			s.mu.Unlock()
+		}
+	}
+}
+
+func (s *Service) startSeeding(ctx context.Context, id string) error {
+	if s.uploads == nil {
+		return errors.New("peer uploads are off on this worker; start it with --upload-rate")
+	}
+	s.mu.Lock()
+	j, err := s.store.Find(id)
+	var metadata []byte
+	if err == nil && j != nil {
+		metadata, err = s.store.Torrent(id)
+	}
+	s.mu.Unlock()
+	if err != nil || j == nil {
+		return errors.New("job metadata is missing")
+	}
+	if j.Status != jobs.Complete {
+		return errors.New("only finished transfers can seed")
+	}
+	if err = s.seeds.start(ctx, j, metadata, s.uploads); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if j, err = s.store.Find(id); err != nil || j == nil {
+		s.seeds.stop(id)
+		return errors.New("job was removed")
+	}
+	j.Seeding, j.Error = true, ""
+	return s.store.Save(j)
 }
 
 // UseVPNDNS sends all name lookups to the DNS server of a VPN namespace,

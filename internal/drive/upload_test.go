@@ -175,3 +175,19 @@ func TestHashCheckpointContainsNoPendingPayload(t *testing.T) {
 		t.Fatal("unaligned hash state persisted")
 	}
 }
+
+func TestReadRangeReturnsExactBytes(t *testing.T) {
+	fake := testkit.NewFakeDrive(t)
+	fake.Data, fake.Complete = []byte("0123456789"), true
+	c := NewForTest(fake.Server.URL, fake.Server.Client())
+	b := make([]byte, 4)
+	if err := c.ReadRange(context.Background(), "file-id", 3, b); err != nil || string(b) != "3456" {
+		t.Fatal("range read failed", err, string(b))
+	}
+	if err := c.ReadRange(context.Background(), "file-id", 8, b); err == nil {
+		t.Fatal("read past the end succeeded")
+	}
+	if err := c.ReadRange(context.Background(), "file-id", 0, make([]byte, 1<<20+1)); err == nil {
+		t.Fatal("oversized range accepted")
+	}
+}

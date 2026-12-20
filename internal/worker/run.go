@@ -129,6 +129,11 @@ func (s *Service) runJob(ctx context.Context, j *jobs.Job) error {
 	config := swarm.NewClientConfig(ram)
 	config.NoDHT = !allowPublic
 	config.DisablePEX = !allowPublic
+	upload := j.PeerUpload && s.uploads != nil
+	if upload {
+		config.NoUpload = false
+		config.UploadRateLimiter = s.uploads
+	}
 	// Keep the same peer ID across controlled client refreshes.
 	identity := sha256.Sum256([]byte(j.ID))
 	var peerID [20]byte
@@ -148,6 +153,9 @@ func (s *Service) runJob(ctx context.Context, j *jobs.Job) error {
 	// A magnet that resolves to a private torrent must not keep using DHT or PEX.
 	if !knownMetadata && allowPublic && swarm.Private(t.Info()) {
 		return swarm.ErrDiscoveryRestart
+	}
+	if upload && !swarm.Private(t.Info()) {
+		t.AllowDataUpload()
 	}
 	j.Name = t.Name()
 	if len(j.Files) == 0 {

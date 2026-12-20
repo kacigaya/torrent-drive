@@ -22,6 +22,6 @@ services:
 
   worker:
     network_mode: service:vpn
-    command: [serve, --state, /data, --oauth, /credentials/oauth.json, --vpn-dns]
+    command: [serve, --state, /data, --oauth, /credentials/oauth.json, --vpn-dns, "--upload-rate=${UPLOAD_RATE:-1024}"]
     depends_on:
       vpn: {condition: service_healthy}

@@ -42,5 +42,8 @@ describe("transfer progress", () => {
     expect(parseJobs([])).toEqual([]);
     expect(() => parseJobs([{ id: "unknown", uploaded_bytes: -1 }])).toThrow();
     expect(() => parseJobs({ jobs: [] })).toThrow();
+    const done = { id: "a".repeat(32), name: "x", status: "complete", folder: "f", uploaded_bytes: 1, total_bytes: 1, verified_files: 1, files: 1 };
+    expect(parseJobs([{ ...done, seeding: true, seeded_bytes: 5 }])[0].seeded_bytes).toBe(5);
+    expect(() => parseJobs([{ ...done, seeding: "yes" }])).toThrow();
   });
 });

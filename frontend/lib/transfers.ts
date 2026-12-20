@@ -11,7 +11,7 @@ export type ResultFile = { path: string; drive_id: string; size: number; sha256:
 export type Job = {
   id: string; name: string; status: string; folder: string;
   uploaded_bytes: number; total_bytes: number; verified_files: number; files: number;
-  error?: string; retry_at?: string; results?: ResultFile[];
+  error?: string; retry_at?: string; results?: ResultFile[]; seeding?: boolean; seeded_bytes?: number;
 };
 export type Folder = { id: string; name: string };
 export type Sample = { time: number; uploaded: number };
@@ -32,6 +32,8 @@ function isJob(value: unknown): value is Job {
     count(value.uploaded_bytes) && count(value.total_bytes) && count(value.files) && count(value.verified_files) &&
     (value.error === undefined || typeof value.error === "string") &&
     (value.retry_at === undefined || typeof value.retry_at === "string") &&
+    (value.seeding === undefined || typeof value.seeding === "boolean") &&
+    (value.seeded_bytes === undefined || count(value.seeded_bytes)) &&
     (value.results === undefined || (Array.isArray(value.results) && value.results.every(isResult)));
 }
 export function parseJobs(value: unknown): Job[] {
