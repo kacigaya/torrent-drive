@@ -31,6 +31,8 @@ type Folder struct {
 // and upload session URLs. Send only View to clients.
 type Job struct {
 	PublicDiscovery bool             `json:"public_discovery,omitempty"`
+	PeerUpload      bool             `json:"peer_upload,omitempty"`
+	Seeding         bool             `json:"seeding,omitempty"`
 	ID              string           `json:"id"`
 	Folder          string           `json:"folder"`
 	Magnet          string           `json:"magnet,omitempty"`
@@ -58,6 +60,8 @@ type View struct {
 	Error    string    `json:"error,omitempty"`
 	RetryAt  time.Time `json:"retry_at,omitempty"`
 	Results  []Result  `json:"results,omitempty"`
+	Seeding  bool      `json:"seeding,omitempty"`
+	Seeded   int64     `json:"seeded_bytes,omitempty"`
 }
 
 // Result is one verified file in Google Drive.

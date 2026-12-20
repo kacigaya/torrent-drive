@@ -236,7 +236,7 @@ func allowedWebAPI(r *http.Request) bool {
 		return true
 	}
 	parts := strings.Split(r.URL.Path, "/")
-	return len(parts) == 5 && parts[1] == "api" && parts[2] == "jobs" && jobs.ValidID(parts[3]) && (parts[4] == "pause" || parts[4] == "retry" || parts[4] == "clear")
+	return len(parts) == 5 && parts[1] == "api" && parts[2] == "jobs" && jobs.ValidID(parts[3]) && (parts[4] == "pause" || parts[4] == "retry" || parts[4] == "clear" || parts[4] == "seed" || parts[4] == "unseed")
 }
 
 // Serve listens on config.Socket, or on the loopback TCP address config.Listen.

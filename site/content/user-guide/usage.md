@@ -29,6 +29,7 @@ Set these optional values in `.env`:
 | `ORIGIN` | `http://127.0.0.1:8080` | Exact browser origin for Host and CSRF checks |
 | `DRIVE_FOLDER_ID` | Empty | Preselect a destination folder |
 | `QBITTORRENT_URL` | Empty | Add a link to your qBittorrent dashboard |
+| `UPLOAD_RATE` | `1024` | Maximum KiB/s for jobs with peer uploads on; `0` turns peer uploads off |
 
 Run `docker compose up -d` to apply changes. When you change `PORT`, also change
 the port in `ORIGIN`.
@@ -53,3 +54,37 @@ docker compose exec worker torrent-drive submit --folder FOLDER_ID \
 
 Add `--public-discovery` only for a public magnet with no tracker. Never use it
 for a private torrent.
+
+## Peer uploads
+
+Uploads are off by default. Turn on **Upload to peers** when you add a transfer,
+or pass `--peer-upload` to `submit`, to let peers download from that job while
+it runs.
+
+`UPLOAD_RATE` in `.env`, or `--upload-rate` on `serve`, sets the maximum rate
+in KiB/s, from `0` to `16384`. Set it to `0` to refuse every peer upload.
+
+- The worker uploads only to peers that also send it pieces.
+- It can share only the piece that is in RAM, so uploads stay small.
+- It never uploads for a private torrent.
+- It stops when the job ends.
+- A peer can ask for a piece the worker already removed from RAM. The worker
+  then drops that peer, which can slow the download.
+
+## Seeding finished transfers
+
+Click **Seed** on a verified transfer, or run `torrent-drive seed --job JOB_ID`,
+to share it with peers again. The worker reads the pieces back from Google
+Drive while peers ask for them. Click **Stop seeding**, or run
+`torrent-drive unseed --job JOB_ID`, to stop.
+
+- At most four transfers seed at a time, and they share the `UPLOAD_RATE` cap.
+- Seeding uses Drive download bandwidth and quota for every piece peers fetch.
+- Private torrents can seed, so check your tracker's client rules.
+- The worker finds peers through trackers only, and does not accept incoming
+  connections, so a trackerless magnet finds no peers.
+- Seeding resumes after a worker restart. If a file changed or left Drive,
+  seeding stops and the transfer shows why.
+
+Uploading makes you a distributor of the content. Check the law and your
+provider's rules before you turn it on.

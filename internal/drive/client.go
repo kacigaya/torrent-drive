@@ -228,6 +228,26 @@ func (c *Client) Get(ctx context.Context, id string) (File, bool, error) {
 	return f, true, nil
 }
 
+// ReadRange fills b, at most 1 MiB, with the bytes of file id from offset off.
+func (c *Client) ReadRange(ctx context.Context, id string, off int64, b []byte) error {
+	if off < 0 || len(b) == 0 || len(b) > 1<<20 {
+		return errors.New("invalid Drive read range")
+	}
+	headers := http.Header{"Range": {fmt.Sprintf("bytes=%d-%d", off, off+int64(len(b))-1)}}
+	r, err := c.request(ctx, "GET", c.base+"/files/"+url.PathEscape(id)+"?alt=media&supportsAllDrives=true", nil, headers)
+	if err != nil {
+		return err
+	}
+	if r.code != 206 && !(r.code == 200 && off == 0) {
+		return errorFrom(r)
+	}
+	if len(r.body) != len(b) {
+		return errors.New("Drive returned a short read")
+	}
+	copy(b, r.body)
+	return nil
+}
+
 // GenerateID reserves a file ID. Saving it first makes later creates idempotent.
 func (c *Client) GenerateID(ctx context.Context) (string, error) {
 	r, err := c.request(ctx, "GET", c.base+"/files/generateIds?count=1&space=drive&type=files", nil, nil)

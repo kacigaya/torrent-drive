@@ -58,6 +58,7 @@ pages are in `site/content/` in this repository.
    | `ORIGIN` | `http://127.0.0.1:8080` | Exact browser origin. Use the HTTPS URL behind a proxy. |
    | `DRIVE_FOLDER_ID` | empty | Preselected Drive folder ID from its URL. |
    | `QBITTORRENT_URL` | empty | Optional link. No credentials or query string. |
+   | `UPLOAD_RATE` | `1024` | Maximum KiB/s for jobs with peer uploads on. `0` turns peer uploads off. |
 
 4. **Google OAuth client.** Tell the user to:
    1. Open Google Cloud Console and create or pick a project.

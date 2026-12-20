@@ -18,7 +18,7 @@ x-runtime: &runtime
 services:
   worker:
     <<: *runtime
-    command: [serve, --state, /data, --oauth, /credentials/oauth.json]
+    command: [serve, --state, /data, --oauth, /credentials/oauth.json, "--upload-rate=${UPLOAD_RATE:-1024}"]
     restart: on-failure
     stop_grace_period: 30s
     mem_limit: 768m

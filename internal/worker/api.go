@@ -27,6 +27,8 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /jobs", s.submitJob)
 	mux.HandleFunc("POST /jobs/clear-completed", s.clearCompleted)
 	mux.HandleFunc("POST /jobs/{id}/{action}", s.jobAction)
+	mux.HandleFunc("POST /jobs/{id}/seed", s.seedJob)
+	mux.HandleFunc("POST /jobs/{id}/unseed", s.unseedJob)
 	mux.HandleFunc("GET /folders", s.listFolders)
 	mux.HandleFunc("POST /import-qbittorrent", s.importQbit)
 	return mux
@@ -42,7 +44,9 @@ func (s *Service) listJobs(w http.ResponseWriter, _ *http.Request) {
 	}
 	views := make([]jobs.View, 0, len(list))
 	for _, j := range list {
-		views = append(views, j.View())
+		v := j.View()
+		v.Seeding, v.Seeded = s.seeds.status(j.ID)
+		views = append(views, v)
 	}
 	writeJSON(w, 200, views)
 }
@@ -78,6 +82,7 @@ func (s *Service) clearCompleted(w http.ResponseWriter, _ *http.Request) {
 	}
 	for _, j := range list {
 		if j.Status == jobs.Complete && s.active != j.ID {
+			s.seeds.stop(j.ID)
 			if s.store.Remove(j.ID) != nil {
 				http.Error(w, "cannot remove job metadata", 500)
 				return
@@ -113,6 +118,7 @@ func (s *Service) jobAction(w http.ResponseWriter, r *http.Request) {
 	}
 	switch action {
 	case "clear":
+		s.seeds.stop(j.ID)
 		if s.store.Remove(j.ID) != nil {
 			http.Error(w, "cannot remove job metadata", 500)
 			return
@@ -133,6 +139,34 @@ func (s *Service) jobAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown job action", 404)
 		return
 	}
+	if s.store.Save(j) != nil {
+		http.Error(w, "cannot save job metadata", 500)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (s *Service) seedJob(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	if err := s.startSeeding(ctx, r.PathValue("id")); err != nil {
+		http.Error(w, err.Error(), 409)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (s *Service) unseedJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.seeds.stop(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, err := s.store.Find(id)
+	if err != nil || j == nil {
+		http.Error(w, "job not found", 404)
+		return
+	}
+	j.Seeding = false
 	if s.store.Save(j) != nil {
 		http.Error(w, "cannot save job metadata", 500)
 		return

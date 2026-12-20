@@ -97,6 +97,33 @@ func StartSeeder(t *testing.T, data []byte, mi *metainfo.MetaInfo) *torrent.Clie
 	return c
 }
 
+// StartLeecher downloads mi into a temporary directory on a loopback-only client.
+func StartLeecher(t *testing.T, mi *metainfo.MetaInfo) (*torrent.Client, *torrent.Torrent) {
+	t.Helper()
+	config := torrent.NewDefaultClientConfig()
+	config.DefaultStorage = storage.NewFile(t.TempDir())
+	config.NoDHT = true
+	config.DisableTrackers = true
+	config.NoDefaultPortForwarding = true
+	config.DisableUTP = true
+	config.DisableWebtorrent = true
+	config.DisableWebseeds = true
+	config.DisableIPv6 = true
+	config.ListenHost = func(string) string { return "127.0.0.1" }
+	config.ListenPort = 0
+	c, err := torrent.NewClient(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	tor, err := c.AddTorrent(mi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tor.DownloadAll()
+	return c, tor
+}
+
 // FakeDrive serves the Drive endpoints one upload uses. It stores one file,
 // "file-id", in parent "parent-id". Set the flags to inject failures.
 type FakeDrive struct {
@@ -108,6 +135,7 @@ type FakeDrive struct {
 	WrongChecksum bool
 	Starts        int
 	Puts          int
+	Reads         int
 	Server        *httptest.Server
 }
 
@@ -123,6 +151,15 @@ func NewFakeDrive(t *testing.T) *FakeDrive {
 			}{[]string{"file-id"}})
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/files/parent-id"):
 			json.NewEncoder(w).Encode(map[string]any{"id": "parent-id", "name": "destination", "mimeType": "application/vnd.google-apps.folder"})
+		case r.Method == "GET" && r.URL.Query().Get("alt") == "media":
+			var start, end int64
+			if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &start, &end); err != nil || !f.Complete || start > end || end >= int64(len(f.Data)) {
+				w.WriteHeader(416)
+				return
+			}
+			f.Reads++
+			w.WriteHeader(206)
+			w.Write(f.Data[start : end+1])
 		case r.Method == "GET" && strings.Contains(r.URL.Path, "/files/"):
 			if !f.Complete {
 				w.WriteHeader(404)

@@ -146,6 +146,19 @@ func TestTrackerlessMagnetRequiresPublicDiscoveryOptIn(t *testing.T) {
 	}
 }
 
+func TestPeerUploadRequiresWorkerUploadRate(t *testing.T) {
+	s := New(t.TempDir(), nil)
+	req := Submission{Folder: "parent-id", Magnet: "magnet:?xt=urn:btih:0123456789012345678901234567890123456789&tr=http%3A%2F%2Ftracker.invalid%2Fannounce", PeerUpload: true}
+	if _, err := s.Submit(req); err == nil {
+		t.Fatal("peer upload queued while worker uploads are off")
+	}
+	s.UploadRate = 64
+	j, err := s.Submit(req)
+	if err != nil || !j.PeerUpload {
+		t.Fatal("peer upload opt-in not saved", err)
+	}
+}
+
 func TestControlledRefreshStopsAndResumesFromDriveCheckpoint(t *testing.T) {
 	original := swarm.MaxPeerDataPerClient
 	swarm.MaxPeerDataPerClient = 12 << 20

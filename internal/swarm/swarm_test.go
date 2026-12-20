@@ -5,6 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"expvar"
+	"fmt"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +16,7 @@ import (
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/kacigaya/torrent-drive/internal/testkit"
+	"golang.org/x/time/rate"
 )
 
 func TestRAMWindowAndVerificationGate(t *testing.T) {
@@ -326,5 +331,75 @@ func TestMultiplePeersAcrossEvictedPieces(t *testing.T) {
 	source.peerDataLimit = 1
 	if err = source.ReadAt(ctx, buffer, 0); !errors.Is(err, ErrRecycleClient) {
 		t.Fatal("peer-data budget did not trigger a controlled refresh", err)
+	}
+}
+
+func TestPeerUploadsAcrossEvictedPieces(t *testing.T) {
+	if os.Getenv("TORRENT_DRIVE_UPLOAD_RISK") == "" {
+		t.Skip("known risk: peers that request an evicted piece are dropped; set TORRENT_DRIVE_UPLOAD_RISK=1 to measure")
+	}
+	for _, seed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("seed=%v", seed), func(t *testing.T) {
+			data := bytes.Repeat([]byte("Legal public-domain upload data.\n"), 250000)
+			mi := testkit.Metainfo(data, 256<<10)
+			ram := NewStore()
+			config := NewClientConfig(ram)
+			config.NoDHT = true
+			config.DisableTrackers = true
+			config.NoUpload = false
+			config.Seed = seed
+			config.UploadRateLimiter = rate.NewLimiter(16<<20, 64<<10)
+			var closed atomic.Int64
+			config.Callbacks.PeerConnClosed = func(*torrent.PeerConn) { closed.Add(1) }
+			c, err := torrent.NewClient(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			spec, _ := torrent.TorrentSpecFromMetaInfoErr(mi)
+			spec.DisallowDataDownload = true
+			spec.DisallowDataUpload = true
+			download, err := Add(context.Background(), c, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer download.Drop()
+			seeder := testkit.StartSeeder(t, data, mi)
+			isolatedClient, isolated := testkit.StartLeecher(t, mi)
+			reciprocalClient, reciprocal := testkit.StartLeecher(t, mi)
+			reciprocal.AddClientPeer(seeder)
+			download.AddClientPeer(seeder)
+			download.AddClientPeer(isolatedClient)
+			download.AddClientPeer(reciprocalClient)
+			missing := expvar.Get("requestsReceivedForMissingPieces").(*expvar.Int)
+			missingBefore := missing.Value()
+			source := NewPieceSource(download, ram)
+			download.AllowDataUpload()
+			download.AllowDataDownload()
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			buffer := make([]byte, 100<<10)
+			for off := 0; off < len(data); {
+				n := min(len(buffer), len(data)-off)
+				if err = source.ReadAt(ctx, buffer[:n], int64(off)); err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(buffer[:n], data[off:off+n]) {
+					t.Fatal("upload changed downloaded payload")
+				}
+				off += n
+				time.Sleep(10 * time.Millisecond)
+			}
+			if ram.peak > 256<<10 {
+				t.Fatalf("RAM window grew to %d", ram.peak)
+			}
+			ours, isolatedStats, reciprocalStats := download.Stats(), isolated.Stats(), reciprocal.Stats()
+			t.Logf("uploaded=%d isolatedRead=%d reciprocalRead=%d missingPieceRequests=%d closedConns=%d",
+				ours.BytesWrittenData.Int64(), isolatedStats.BytesReadData.Int64(), reciprocalStats.BytesReadData.Int64(),
+				missing.Value()-missingBefore, closed.Load())
+			if got := missing.Value() - missingBefore; got != 0 {
+				t.Errorf("peers requested %d evicted pieces; each request closes a connection", got)
+			}
+		})
 	}
 }

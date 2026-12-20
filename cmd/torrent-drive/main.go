@@ -32,7 +32,7 @@ import (
 	"github.com/kacigaya/torrent-drive/internal/worker"
 )
 
-const usage = "usage: torrent-drive {authorize|submit|import-qbittorrent|status|folders|pause|retry|serve|web} [options]"
+const usage = "usage: torrent-drive {authorize|submit|import-qbittorrent|status|folders|pause|retry|seed|unseed|serve|web} [options]"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -62,6 +62,8 @@ func run(args []string) error {
 	watch := fs.Bool("watch", false, "Print progress every 2 seconds until the job stops")
 	state := fs.String("state", "/var/lib/torrent-drive", "Private job metadata directory")
 	oauth := fs.String("oauth", "/etc/torrent-drive/oauth.json", "Private OAuth credentials file")
+	uploadRate := fs.Int("upload-rate", 1024, "Maximum KiB/s that peers of public torrents may download from a job with peer uploads on; 0 turns peer uploads off")
+	peerUpload := fs.Bool("peer-upload", false, "Let peers of a public torrent download from this job while it runs")
 	vpn := fs.Bool("vpn-dns", false, "Resolve through Gluetun DNS at 127.0.0.1")
 	webListen := fs.String("listen", "127.0.0.1:8080", "Loopback dashboard address")
 	webSocket := fs.String("http-socket", "", "Dashboard HTTP socket for Caddy")
@@ -90,6 +92,9 @@ func run(args []string) error {
 	case "serve":
 		runtime.GOMAXPROCS(2)
 		debug.SetMemoryLimit(512 << 20)
+		if *uploadRate < 0 || *uploadRate > 16<<10 {
+			return errors.New("--upload-rate must be 0 to 16384 KiB/s")
+		}
 		if *vpn {
 			worker.UseVPNDNS()
 		}
@@ -97,13 +102,15 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return worker.New(*state, d).Serve(ctx, *socket)
+		w := worker.New(*state, d)
+		w.UploadRate = *uploadRate
+		return w.Serve(ctx, *socket)
 	}
 
 	c := newControlClient(*socket)
 	switch args[0] {
 	case "submit":
-		req := worker.Submission{Folder: *folder, Magnet: *magnet, PublicDiscovery: *publicDiscovery}
+		req := worker.Submission{Folder: *folder, Magnet: *magnet, PublicDiscovery: *publicDiscovery, PeerUpload: *peerUpload}
 		if *file != "" {
 			f, err := os.Open(*file)
 			if err != nil {
@@ -119,7 +126,7 @@ func run(args []string) error {
 		return c.print(ctx, "POST", "/import-qbittorrent", worker.QbitImport{Hash: *hash, Folder: *folder})
 	case "folders":
 		return c.print(ctx, "GET", "/folders?parent="+url.QueryEscape(*parent), nil)
-	case "pause", "retry":
+	case "pause", "retry", "seed", "unseed":
 		if !jobs.ValidID(*id) {
 			return errors.New("provide --job JOB_ID")
 		}
