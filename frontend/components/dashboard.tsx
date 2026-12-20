@@ -521,6 +521,35 @@ function useStatusToasts(jobs: Job[] | null) {
   }, [jobs]);
 }
 
+// Mirrors the dashboard layout while the settings load, so nothing jumps when it appears.
+function LoadingDashboard({ error }: { error: string }) {
+  return <>
+    <header className="sticky top-0 z-20 px-4 pt-4">
+      <div className="mx-auto flex w-full max-w-6xl items-center justify-between rounded-2xl border bg-background/70 px-5 py-3 shadow-sm backdrop-blur-md">
+        <span className="flex items-center gap-2.5 font-semibold text-base"><img src="/favicon.svg" width="28" height="28" alt="" className="brightness-0 dark:invert" />Torrent Drive</span>
+        <div className="flex items-center gap-1"><Skeleton className="h-7 w-28 max-sm:hidden" /><ThemeToggle /></div>
+      </div>
+    </header>
+    <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl px-5 pt-10 pb-12 outline-none sm:px-8 sm:pt-14" aria-busy="true">
+      <h1 className="font-bold text-4xl tracking-tight sm:text-5xl">Transfers</h1>
+      <Skeleton className="mt-3 h-5 w-72 max-w-full" />
+      <noscript><p className="mt-6 rounded-lg border p-4 text-sm">Enable JavaScript to view progress and submit torrents.</p></noscript>
+      {error && <Alert variant="warning" className="mt-6"><AlertDescription>{error} This page reconnects automatically.</AlertDescription></Alert>}
+      <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_23rem]">
+        <LoadingTransfers error={error} />
+        <Card><CardPanel className="grid gap-5 p-6">
+          <Skeleton className="h-5 w-28" />
+          <Skeleton className="h-9 w-full" />
+          <div className="grid gap-2"><Skeleton className="h-4 w-24" /><Skeleton className="h-24 w-full" /><Skeleton className="h-4 w-4/5" /></div>
+          <Skeleton className="h-14 w-full" />
+          <div className="flex items-center justify-between"><Skeleton className="h-4 w-36" /><Skeleton className="h-5 w-9 rounded-full" /></div>
+          <Skeleton className="h-10 w-full sm:h-9" />
+        </CardPanel></Card>
+      </div>
+    </main>
+  </>;
+}
+
 export default function Dashboard() {
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
   const [error, setError] = useState("");
@@ -536,7 +565,7 @@ export default function Dashboard() {
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
   }, []);
-  if (!config) return <><a className="sr-only focus:not-sr-only" href="#main-content">Skip to content</a><main id="main-content" tabIndex={-1} className="mx-auto max-w-6xl p-8"><h1 className="font-semibold text-2xl">Torrent Drive</h1><p role="status" className="mt-4 text-muted-foreground">{error || "Loading dashboard settings…"}</p><noscript>Enable JavaScript to use the dashboard.</noscript></main></>;
+  if (!config) return <LoadingDashboard error={error} />;
   return <DashboardContent config={config} />;
 }
 
