@@ -11,7 +11,7 @@ import { Card, CardPanel } from "@/components/ui/card";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Frame, FrameHeader, FramePanel, FrameTitle } from "@/components/ui/frame";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -423,7 +423,7 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
           ? <Field invalid={Boolean(sourceError)} disabled={pending}>
               <FieldLabel>Magnet link</FieldLabel>
               <Textarea ref={magnetRef} rows={4} value={magnet} onChange={event => { setMagnet(event.target.value); setSourceError(""); }} placeholder="magnet:?xt=urn:btih:…" autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono text-xs" />
-              {sourceError ? <FieldError match>{sourceError}</FieldError> : <FieldDescription>For private trackers, a torrent file avoids metadata delays.</FieldDescription>}
+              {sourceError && <FieldError match>{sourceError}</FieldError>}
             </Field>
           : <Field invalid={Boolean(sourceError)} disabled={pending}>
               <FieldLabel>Torrent file</FieldLabel>
@@ -449,8 +449,9 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
                     <UploadIcon aria-hidden="true" className="size-5 text-muted-foreground" />
                     <Button ref={chooseRef} type="button" variant="outline" size="sm" disabled={pending} onClick={() => fileRef.current?.click()}>Choose torrent file</Button>
                     <span className="text-muted-foreground text-xs">or drop it here</span>
+                    <span className="text-muted-foreground text-xs">Up to 8 MiB</span>
                   </div>}
-              {sourceError ? <FieldError match>{sourceError}</FieldError> : <FieldDescription>A .torrent file, up to 8 MiB.</FieldDescription>}
+              {sourceError && <FieldError match>{sourceError}</FieldError>}
             </Field>}
 
         <div className="grid gap-2">
