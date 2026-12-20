@@ -474,7 +474,6 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
         <Button type="submit" size="lg" className="w-full" loading={pending}><ArrowDownToLineIcon aria-hidden="true" />Start transfer</Button>
         {submitError && <Alert variant="error"><AlertDescription>{submitError}</AlertDescription></Alert>}
       </form>
-      <p className="mt-5 border-t pt-4 text-muted-foreground text-xs">Up to 256 GiB per torrent. One transfer runs at a time. Data stays in memory until Drive accepts it.</p>
     </CardPanel>
   </Card>;
 }
@@ -578,7 +577,6 @@ function DashboardContent({ config }: { config: RuntimeConfig }) {
   const completed = jobs?.filter(job => job.status === "complete").reverse() ?? [];
   const active = jobs?.filter(job => job.status !== "complete") ?? [];
   const remaining = active.reduce((sum, job) => sum + Math.max(0, job.total_bytes - job.uploaded_bytes), 0);
-  const verified = jobs?.reduce((sum, job) => sum + job.verified_files, 0) ?? 0;
   function focusForm() {
     document.getElementById("add-torrent")?.scrollIntoView({ block: "start" });
     document.querySelector<HTMLElement>("#add-torrent textarea, #add-torrent input[type=file]")?.focus({ preventScroll: true });
@@ -589,7 +587,7 @@ function DashboardContent({ config }: { config: RuntimeConfig }) {
     <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl px-5 pt-10 pb-12 outline-none sm:px-8 sm:pt-14">
       <h1 className="font-bold text-4xl tracking-tight sm:text-5xl">Transfers</h1>
       {!jobs && <Skeleton className="mt-3 h-5 w-72 max-w-full" />}
-      {jobs && <p className="mt-2 text-muted-foreground tabular-nums">{active.length ? `${active.length} in progress · ${bytes(remaining)} left` : "Nothing in progress"} · {verified} {verified === 1 ? "file" : "files"} verified in Drive</p>}
+      {jobs && <p className="mt-2 text-muted-foreground tabular-nums">{active.length ? `${active.length} in progress · ${bytes(remaining)} left` : "Nothing in progress"}</p>}
       <noscript><p className="mt-6 rounded-lg border p-4 text-sm">Enable JavaScript to view progress and submit torrents.</p></noscript>
       {error && <Alert variant="warning" className="mt-6"><AlertDescription>{error} {jobs ? "Showing the last saved progress." : "This page reconnects automatically."}</AlertDescription></Alert>}
 
@@ -609,7 +607,6 @@ function DashboardContent({ config }: { config: RuntimeConfig }) {
                 </Empty></Card>}
           {queued.length > 0 && <JobSection title="Up next" jobs={queued} reload={reload} connected={connected} />}
           {completed.length > 0 && <JobSection title="In Google Drive" jobs={completed} reload={reload} connected={connected} clearable />}
-          <p className="max-w-prose text-muted-foreground text-sm">A transfer is complete only after Drive confirms the full size and SHA-256 checksum. These transfers run separately from qBittorrent.</p>
         </div>
         <SubmissionForm reload={reload} defaultFolder={config.default_folder} />
       </div>
