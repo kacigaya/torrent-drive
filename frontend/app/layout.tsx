@@ -1,9 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { DEFAULT_DESCRIPTION, DEFAULT_TITLE } from "../lib/seo";
-import { Inter } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+const allo = localFont({ src: "./fonts/AlloVariableFriendly.woff2", weight: "100 900", variable: "--font-allo" });
 
 export const metadata: Metadata = {
   title: DEFAULT_TITLE,
@@ -24,5 +24,5 @@ export const viewport: Viewport = {
 const themeScript = `(()=>{let t=null;try{t=localStorage.getItem("torrent-drive-theme")}catch{}if(t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.classList.add("dark")})()`;
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en" className={inter.variable} suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head><body>{children}</body></html>;
+  return <html lang="en" className={allo.variable} suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head><body>{children}</body></html>;
 }
