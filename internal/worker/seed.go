@@ -32,7 +32,7 @@ type seeds struct {
 }
 
 func newSeeds(d *drive.Client) *seeds {
-	return &seeds{drive: d, torrents: map[string]*torrent.Torrent{}, cache: blockCache{data: map[blockKey][]byte{}}}
+	return &seeds{drive: d, torrents: map[string]*torrent.Torrent{}, cache: blockCache{data: map[blockKey][]byte{}, loading: map[blockKey]*blockLoad{}, reads: rate.NewLimiter(rate.Inf, 4)}}
 }
 func (s *seeds) start(ctx context.Context, j *jobs.Job, metadata []byte, limiter *rate.Limiter) error {
 	s.mu.Lock()
@@ -80,6 +80,9 @@ func (s *seeds) start(ctx context.Context, j *jobs.Job, metadata []byte, limiter
 		config.NoUpload = false
 		config.Seed = true
 		config.UploadRateLimiter = limiter
+		config.EstablishedConnsPerTorrent = 8
+		config.MaxAllocPeerRequestDataPerConn = 256 << 10
+		s.cache.reads.SetLimit(2 * limiter.Limit() / seedBlock)
 		if s.client, err = torrent.NewClient(config); err != nil {
 			return errors.New("cannot start seeding torrent client")
 		}
@@ -185,9 +188,17 @@ type blockKey struct {
 	block int64
 }
 type blockCache struct {
-	mu    sync.Mutex
-	order []blockKey
-	data  map[blockKey][]byte
+	mu      sync.Mutex
+	order   []blockKey
+	data    map[blockKey][]byte
+	loading map[blockKey]*blockLoad
+	reads   *rate.Limiter
+}
+
+type blockLoad struct {
+	done chan struct{}
+	data []byte
+	err  error
 }
 
 func (c *blockCache) get(ctx context.Context, d *drive.Client, f drive.Transfer, block int64) ([]byte, error) {
@@ -198,23 +209,38 @@ func (c *blockCache) get(ctx context.Context, d *drive.Client, f drive.Transfer,
 		c.mu.Unlock()
 		return data, nil
 	}
+	if load, ok := c.loading[key]; ok {
+		c.mu.Unlock()
+		select {
+		case <-load.done:
+			return load.data, load.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	load := &blockLoad{done: make(chan struct{})}
+	c.loading[key] = load
 	c.mu.Unlock()
-	data := make([]byte, min(seedBlock, f.Size-block*seedBlock))
-	if err := d.ReadRange(ctx, f.ID, block*seedBlock, data); err != nil {
-		return nil, err
+	if load.err = c.reads.Wait(ctx); load.err == nil {
+		load.data = make([]byte, min(seedBlock, f.Size-block*seedBlock))
+		load.err = d.ReadRange(ctx, f.ID, block*seedBlock, load.data)
+	}
+	if load.err != nil {
+		load.data = nil
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, ok := c.data[key]; !ok {
+	delete(c.loading, key)
+	if load.err == nil {
 		c.order = append(c.order, key)
 		if len(c.order) > cacheBlocks {
 			delete(c.data, c.order[0])
 			c.order = c.order[1:]
 		}
+		c.data[key] = load.data
 	}
-	c.data[key] = data
-	c.touch(key)
-	return data, nil
+	c.mu.Unlock()
+	close(load.done)
+	return load.data, load.err
 }
 
 func (c *blockCache) touch(key blockKey) {

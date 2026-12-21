@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,6 +29,27 @@ func TestSeedReadFillsPaddingGapsWithZeros(t *testing.T) {
 	}
 	if !bytes.Equal(out, []byte("bc\x00\x00abcd")) {
 		t.Fatalf("read %q", out)
+	}
+}
+
+func TestSeedCacheSharesAndLimitsDriveReads(t *testing.T) {
+	fake := testkit.NewFakeDrive(t)
+	fake.Data, fake.Complete = bytes.Repeat([]byte("x"), 2*seedBlock), true
+	s := newSeeds(drive.NewForTest(fake.Server.URL, fake.Server.Client()))
+	s.cache.reads.SetLimit(0)
+	s.cache.reads.SetBurst(1)
+	files := []drive.Transfer{{ID: "a", Size: int64(len(fake.Data))}}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if err := s.read(files, make([]byte, 1), 0); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if err := s.read(files, make([]byte, 1), seedBlock); err == nil || fake.Reads != 1 {
+		t.Fatalf("err=%v Drive reads=%d", err, fake.Reads)
 	}
 }
 
