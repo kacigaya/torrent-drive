@@ -600,8 +600,10 @@ export default function Dashboard() {
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
   }, []);
-  if (!config) return <LoadingDashboard error={error} />;
-  return <DashboardContent config={config} />;
+  return <>
+    <a className="fixed top-3 left-5 z-30 -translate-y-[180%] rounded-lg border-2 border-ring bg-background px-4 py-3 focus:translate-y-0" href="#main-content">Skip to content</a>
+    {config ? <DashboardContent config={config} /> : <LoadingDashboard error={error} />}
+  </>;
 }
 
 function DashboardContent({ config }: { config: RuntimeConfig }) {
@@ -618,7 +620,6 @@ function DashboardContent({ config }: { config: RuntimeConfig }) {
     document.querySelector<HTMLElement>("#add-torrent textarea, #add-torrent input[type=file]")?.focus({ preventScroll: true });
   }
   return <ToastProvider>
-    <a className="fixed top-3 left-5 z-30 -translate-y-[180%] rounded-lg border-2 border-ring bg-background px-4 py-3 focus:translate-y-0" href="#main-content">Skip to content</a>
     <SiteHeader config={config} />
     <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl px-5 pt-10 pb-12 outline-none sm:px-8 sm:pt-14">
       <h1 className="font-bold text-4xl tracking-tight sm:text-5xl">Transfers</h1>
