@@ -158,6 +158,8 @@ func (s *Service) seedJob(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) unseedJob(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	s.seedMu.Lock()
+	defer s.seedMu.Unlock()
 	s.seeds.stop(id)
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -43,6 +43,7 @@ type Service struct {
 	drive      *drive.Client
 	seeds      *seeds
 	uploads    *rate.Limiter
+	seedMu     sync.Mutex
 	// mu guards the store and the active job fields.
 	mu     sync.Mutex
 	active string
@@ -195,6 +196,8 @@ func (s *Service) startSeeding(ctx context.Context, id string) error {
 	if s.uploads == nil {
 		return errors.New("peer uploads are off on this worker; start it with --upload-rate")
 	}
+	s.seedMu.Lock()
+	defer s.seedMu.Unlock()
 	s.mu.Lock()
 	j, err := s.store.Find(id)
 	var metadata []byte
@@ -218,7 +221,11 @@ func (s *Service) startSeeding(ctx context.Context, id string) error {
 		return errors.New("job was removed")
 	}
 	j.Seeding, j.Error = true, ""
-	return s.store.Save(j)
+	if s.store.Save(j) != nil {
+		s.seeds.stop(id)
+		return errors.New("cannot save job metadata")
+	}
+	return nil
 }
 
 // UseVPNDNS sends all name lookups to the DNS server of a VPN namespace,

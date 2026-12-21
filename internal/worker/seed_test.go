@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -76,6 +77,16 @@ func TestFinishedJobSeedsFromDrive(t *testing.T) {
 	}
 	s.uploads = rate.NewLimiter(rate.Inf, 1<<20)
 	defer s.seeds.close()
+	if err := os.Chmod(s.store.Dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	err := s.startSeeding(ctx, j.ID)
+	if seeding, _ := s.seeds.status(j.ID); err == nil || err.Error() != "cannot save job metadata" || seeding {
+		t.Fatalf("unsaved seeding: err=%v seeding=%v", err, seeding)
+	}
+	if err := os.Chmod(s.store.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.startSeeding(ctx, j.ID); err != nil {
 		t.Fatal(err)
 	}
