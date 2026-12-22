@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { MorphIcon, type IconNode } from "morphicons/react";
-import { ArrowDownToLineIcon, FileIcon, UploadIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, FolderOpenIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon } from "lucide-react";
+import { ArrowDownToLineIcon, FileIcon, UploadIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
@@ -24,6 +24,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToastProvider, toastManager } from "@/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, bytes, duration, folderID, folderUrl, message, parseConfig, parseFolders, parseJobs, rate, record, type Folder, type Job, type Sample, type RuntimeConfig } from "@/lib/transfers";
+import { cn } from "@/lib/utils";
 
 const states: Record<string, string> = { running: "Transferring", queued: "Queued", retry_wait: "Waiting to retry", paused: "Paused", failed: "Failed", complete: "Verified" };
 const badgeVariant: Record<string, "success" | "info" | "warning" | "error" | "secondary"> = { running: "info", complete: "success", retry_wait: "warning", failed: "error" };
@@ -53,6 +54,7 @@ const SUN_ICON: IconNode = [
   ["path", { d: "M2 12h2" }], ["path", { d: "M20 12h2" }],
   ["path", { d: "m6.34 17.66-1.41 1.41" }], ["path", { d: "m19.07 4.93-1.41 1.41" }],
 ];
+const MENU_ICON: IconNode = [["path", { d: "M4 5h16" }], ["path", { d: "M4 12h16" }], ["path", { d: "M4 19h16" }]];
 const X_ICON: IconNode = [["path", { d: "M18 6 6 18" }], ["path", { d: "m6 6 12 12" }]];
 const CHECK_ICON: IconNode = [["path", { d: "M20 6 9 17l-5-5" }]];
 const TRASH_ICON: IconNode = [
@@ -79,7 +81,7 @@ function ThemeToggle() {
   }
   const label = dark ? "Switch to light theme" : "Switch to dark theme";
   return <Tooltip>
-    <TooltipTrigger render={<Button variant="ghost" size="icon" onClick={toggle} aria-label={label} />}>
+    <TooltipTrigger render={<Button variant="ghost" size="icon-sm" onClick={toggle} aria-label={label} />}>
       {mounted && dark !== null
         // First client render shows the current icon statically; later toggles morph.
         ? <MorphIcon icon={dark ? SUN_ICON : MOON_ICON} size={16} reducedMotion="user" />
@@ -90,15 +92,53 @@ function ThemeToggle() {
   </Tooltip>;
 }
 
-function SiteHeader({ config }: { config: RuntimeConfig }) {
-  return <header className="sticky top-0 z-20 px-4 pt-4">
-    <div className="mx-auto flex w-full max-w-6xl items-center justify-between rounded-2xl border bg-background/70 px-5 py-3 shadow-sm backdrop-blur-md">
-      <a className="flex items-center gap-2.5 rounded-md font-semibold text-base outline-none focus-visible:ring-2 focus-visible:ring-ring" href="/"><img src="/favicon.svg" width="28" height="28" alt="" className="brightness-0 dark:invert" />Torrent Drive</a>
-      <nav aria-label="Primary" className="flex items-center gap-1">
-        <Button variant="ghost" size="sm" className="max-sm:hidden" render={newTab(folderUrl(config.default_folder))}><FolderOpenIcon aria-hidden="true" />Drive folder<NewTabHint /></Button>
-        {config.qbittorrent_url && <Button variant="ghost" size="sm" className="max-sm:hidden" render={newTab(config.qbittorrent_url)}>qBittorrent<NewTabHint /></Button>}
-        <ThemeToggle />
-      </nav>
+function SiteHeader({ config }: { config: RuntimeConfig | null }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const bar = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const links = config ? [
+    ...(config.qbittorrent_url ? [{ label: "qBittorrent", href: config.qbittorrent_url, variant: "ghost" as const }] : []),
+    { label: "Drive folder", href: folderUrl(config.default_folder), variant: "outline" as const },
+  ] : [];
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMenuOpen(false);
+      toggle.current?.focus();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !bar.current?.contains(event.target)) setMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [menuOpen]);
+
+  return <header className="sticky top-0 z-20 h-[4.625rem] px-4 pt-4 sm:h-[4.375rem] md:h-auto">
+    <div ref={bar} className="mx-auto w-full max-w-6xl rounded-2xl border bg-background/70 px-5 py-3 shadow-sm backdrop-blur-md">
+      <div className="flex items-center justify-between">
+        <a className="flex items-center gap-2.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" href="/"><img src="/favicon.svg" width="28" height="28" alt="" className="brightness-0 dark:invert" /><span className="font-semibold tracking-tight">Torrent Drive</span></a>
+        <nav aria-label="Primary" className="flex items-center gap-2">
+          {config
+            ? <button ref={toggle} type="button" aria-expanded={menuOpen} aria-controls="mobile-menu" aria-label={menuOpen ? "Close menu" : "Open menu"} onClick={() => setMenuOpen(open => !open)} className="flex size-8 cursor-pointer items-center justify-center rounded-md border outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background sm:size-7 md:hidden"><MorphIcon icon={menuOpen ? X_ICON : MENU_ICON} className="size-4" reducedMotion="user" /></button>
+            : <Skeleton className="size-8 sm:size-7 md:hidden" />}
+          <ThemeToggle />
+          {!config && <Skeleton className="h-7 w-24 max-md:hidden" />}
+          {links.map(link => <Button key={link.label} variant={link.variant} size="sm" className="max-md:hidden" render={newTab(link.href)}>{link.label}<NewTabHint /></Button>)}
+        </nav>
+      </div>
+      <div id="mobile-menu" inert={!menuOpen} className={cn("grid overflow-hidden transition-[opacity,transform] duration-300 ease-out motion-reduce:transition-none md:hidden", menuOpen ? "translate-y-0 grid-rows-[1fr] opacity-100" : "pointer-events-none -translate-y-2 grid-rows-[0fr] opacity-0")}>
+        <div className="min-h-0 overflow-hidden">
+          <nav aria-label="Menu" className="flex max-h-[calc(100dvh-8rem)] flex-col gap-1 overflow-y-auto pt-4 pb-1 text-sm">
+            {links.map(link => <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" onClick={() => setMenuOpen(false)} className={cn("rounded-md px-2 py-1.5 text-muted-foreground outline-none transition duration-200 hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none", menuOpen ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0")}>{link.label}<NewTabHint /></a>)}
+          </nav>
+        </div>
+      </div>
     </div>
   </header>;
 }
@@ -558,31 +598,23 @@ function useStatusToasts(jobs: Job[] | null) {
 
 // Mirrors the dashboard layout while the settings load, so nothing jumps when it appears.
 function LoadingDashboard({ error }: { error: string }) {
-  return <>
-    <header className="sticky top-0 z-20 px-4 pt-4">
-      <div className="mx-auto flex w-full max-w-6xl items-center justify-between rounded-2xl border bg-background/70 px-5 py-3 shadow-sm backdrop-blur-md">
-        <span className="flex items-center gap-2.5 font-semibold text-base"><img src="/favicon.svg" width="28" height="28" alt="" className="brightness-0 dark:invert" />Torrent Drive</span>
-        <div className="flex items-center gap-1"><Skeleton className="h-7 w-28 max-sm:hidden" /><ThemeToggle /></div>
-      </div>
-    </header>
-    <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl px-5 pt-10 pb-12 outline-none sm:px-8 sm:pt-14" aria-busy="true">
-      <h1 className="font-bold text-4xl tracking-tight sm:text-5xl">Transfers</h1>
-      <Skeleton className="mt-3 h-5 w-72 max-w-full" />
-      <noscript><p className="mt-6 rounded-lg border p-4 text-sm">Enable JavaScript to view progress and submit torrents.</p></noscript>
-      {error && <Alert variant="warning" className="mt-6"><AlertDescription>{error} This page reconnects automatically.</AlertDescription></Alert>}
-      <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_23rem]">
-        <LoadingTransfers error={error} />
-        <Card><CardPanel className="grid gap-5 p-6">
-          <Skeleton className="h-5 w-28" />
-          <Skeleton className="h-9 w-full" />
-          <div className="grid gap-2"><Skeleton className="h-4 w-24" /><Skeleton className="h-24 w-full" /><Skeleton className="h-4 w-4/5" /></div>
-          <Skeleton className="h-14 w-full" />
-          <div className="flex items-center justify-between"><Skeleton className="h-4 w-36" /><Skeleton className="h-5 w-9 rounded-full" /></div>
-          <Skeleton className="h-10 w-full sm:h-9" />
-        </CardPanel></Card>
-      </div>
-    </main>
-  </>;
+  return <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl px-5 pt-10 pb-12 outline-none sm:px-8 sm:pt-14" aria-busy="true">
+    <h1 className="font-bold text-4xl tracking-tight sm:text-5xl">Transfers</h1>
+    <Skeleton className="mt-3 h-5 w-72 max-w-full" />
+    <noscript><p className="mt-6 rounded-lg border p-4 text-sm">Enable JavaScript to view progress and submit torrents.</p></noscript>
+    {error && <Alert variant="warning" className="mt-6"><AlertDescription>{error} This page reconnects automatically.</AlertDescription></Alert>}
+    <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_23rem]">
+      <LoadingTransfers error={error} />
+      <Card><CardPanel className="grid gap-5 p-6">
+        <Skeleton className="h-5 w-28" />
+        <Skeleton className="h-9 w-full" />
+        <div className="grid gap-2"><Skeleton className="h-4 w-24" /><Skeleton className="h-24 w-full" /><Skeleton className="h-4 w-4/5" /></div>
+        <Skeleton className="h-14 w-full" />
+        <div className="flex items-center justify-between"><Skeleton className="h-4 w-36" /><Skeleton className="h-5 w-9 rounded-full" /></div>
+        <Skeleton className="h-10 w-full sm:h-9" />
+      </CardPanel></Card>
+    </div>
+  </main>;
 }
 
 export default function Dashboard() {
@@ -602,6 +634,7 @@ export default function Dashboard() {
   }, []);
   return <>
     <a className="fixed top-3 left-5 z-30 -translate-y-[180%] rounded-lg border-2 border-ring bg-background px-4 py-3 focus:translate-y-0" href="#main-content">Skip to content</a>
+    <SiteHeader config={config} />
     {config ? <DashboardContent config={config} /> : <LoadingDashboard error={error} />}
   </>;
 }
@@ -620,7 +653,6 @@ function DashboardContent({ config }: { config: RuntimeConfig }) {
     document.querySelector<HTMLElement>("#add-torrent textarea, #add-torrent input[type=file]")?.focus({ preventScroll: true });
   }
   return <ToastProvider>
-    <SiteHeader config={config} />
     <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl px-5 pt-10 pb-12 outline-none sm:px-8 sm:pt-14">
       <h1 className="font-bold text-4xl tracking-tight sm:text-5xl">Transfers</h1>
       {!jobs && <Skeleton className="mt-3 h-5 w-72 max-w-full" />}
