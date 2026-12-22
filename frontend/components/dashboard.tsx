@@ -42,6 +42,10 @@ function GitHubMark() {
   return <svg viewBox="0 0 16 16" aria-hidden="true" className="size-4" fill="currentColor"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z" /></svg>;
 }
 
+function GoogleDriveMark() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4 shrink-0 text-foreground opacity-100" fill="currentColor"><path d="M12.01 1.485c-2.082 0-3.754.02-3.743.047.01.02 1.708 3.001 3.774 6.62l3.76 6.574h3.76c2.081 0 3.753-.02 3.742-.047-.005-.02-1.708-3.001-3.775-6.62l-3.76-6.574zm-4.76 1.73a789.828 789.861 0 0 0-3.63 6.319L0 15.868l1.89 3.298 1.885 3.297 3.62-6.335 3.618-6.33-1.88-3.287C8.1 4.704 7.255 3.22 7.25 3.214zm2.259 12.653-.203.348c-.114.198-.96 1.672-1.88 3.287a423.93 423.948 0 0 1-1.698 2.97c-.01.026 3.24.042 7.222.042h7.244l1.796-3.157c.992-1.734 1.85-3.23 1.906-3.323l.104-.167h-7.249z" /></svg>;
+}
+
 function NewTabHint() {
   return <span className="sr-only"> (opens in a new tab)</span>;
 }
@@ -96,10 +100,7 @@ function SiteHeader({ config }: { config: RuntimeConfig | null }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const links = config ? [
-    ...(config.qbittorrent_url ? [{ label: "qBittorrent", href: config.qbittorrent_url, variant: "ghost" as const }] : []),
-    { label: "Drive folder", href: folderUrl(config.default_folder), variant: "outline" as const },
-  ] : [];
+  const driveUrl = config && folderUrl(config.default_folder);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -128,14 +129,15 @@ function SiteHeader({ config }: { config: RuntimeConfig | null }) {
             ? <button ref={toggle} type="button" aria-expanded={menuOpen} aria-controls="mobile-menu" aria-label={menuOpen ? "Close menu" : "Open menu"} onClick={() => setMenuOpen(open => !open)} className="flex size-8 cursor-pointer items-center justify-center rounded-md border outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background sm:size-7 md:hidden"><MorphIcon icon={menuOpen ? X_ICON : MENU_ICON} className="size-4" reducedMotion="user" /></button>
             : <Skeleton className="size-8 sm:size-7 md:hidden" />}
           <ThemeToggle />
-          {!config && <Skeleton className="h-7 w-24 max-md:hidden" />}
-          {links.map(link => <Button key={link.label} variant={link.variant} size="sm" className="max-md:hidden" render={newTab(link.href)}>{link.label}<NewTabHint /></Button>)}
+          {driveUrl
+            ? <Button variant="outline" size="sm" className="max-md:hidden" render={newTab(driveUrl)}><GoogleDriveMark />Drive folder<NewTabHint /></Button>
+            : <Skeleton className="h-7 w-28.5 max-md:hidden" />}
         </nav>
       </div>
       <div id="mobile-menu" inert={!menuOpen} className={cn("grid overflow-hidden transition-[opacity,transform] duration-300 ease-out motion-reduce:transition-none md:hidden", menuOpen ? "translate-y-0 grid-rows-[1fr] opacity-100" : "pointer-events-none -translate-y-2 grid-rows-[0fr] opacity-0")}>
         <div className="min-h-0 overflow-hidden">
           <nav aria-label="Menu" className="flex max-h-[calc(100dvh-8rem)] flex-col gap-1 overflow-y-auto pt-4 pb-1 text-sm">
-            {links.map(link => <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" onClick={() => setMenuOpen(false)} className={cn("rounded-md px-2 py-1.5 text-muted-foreground outline-none transition duration-200 hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none", menuOpen ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0")}>{link.label}<NewTabHint /></a>)}
+            {driveUrl && <a href={driveUrl} target="_blank" rel="noopener noreferrer" onClick={() => setMenuOpen(false)} className={cn("flex items-center gap-2 rounded-md px-2 py-1.5 text-muted-foreground outline-none transition duration-200 hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none", menuOpen ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0")}><GoogleDriveMark />Drive folder<NewTabHint /></a>}
           </nav>
         </div>
       </div>
@@ -556,7 +558,7 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
 
 // Placeholders follow the shapes of the real cards, so the layout does not jump when data arrives.
 function LoadingTransfers({ error }: { error: string }) {
-  return <div className="grid gap-6" role="status" aria-label={error ? "Waiting for the downloader" : "Loading your transfers"}>
+  return <div className="grid min-w-0 grid-cols-1 gap-6" role="status" aria-label={error ? "Waiting for the downloader" : "Loading your transfers"}>
     <Card><CardPanel className="grid gap-4 p-6">
       <Skeleton className="h-5.5 w-28 rounded-md" />
       <Skeleton className="h-5 w-3/4" />
@@ -566,8 +568,8 @@ function LoadingTransfers({ error }: { error: string }) {
     <Frame>
       <FrameHeader className="flex-row items-center justify-between px-4 py-2.5"><Skeleton className="h-5 w-32" /><Skeleton className="h-7 w-20" /></FrameHeader>
       {[0, 1, 2].map(index => <FramePanel key={index} className="flex items-start justify-between gap-4 p-4">
-        <div className="grid flex-1 gap-2"><Skeleton className="h-4.5 w-2/3" /><div className="flex gap-2"><Skeleton className="h-4.5 w-16 rounded-sm" /><Skeleton className="h-4.5 w-36" /></div><Skeleton className="h-6 w-20" /></div>
-        <div className="flex gap-1"><Skeleton className="h-7 w-18" /><Skeleton className="size-7" /></div>
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-2"><Skeleton className="h-4.5 w-2/3" /><div className="flex flex-wrap gap-2"><Skeleton className="h-4.5 w-16 rounded-sm" /><Skeleton className="h-4.5 w-36 max-w-full" /></div><Skeleton className="h-6 w-20" /></div>
+        <div className="flex shrink-0 gap-1"><Skeleton className="h-7 w-18" /><Skeleton className="size-7" /></div>
       </FramePanel>)}
     </Frame>
   </div>;

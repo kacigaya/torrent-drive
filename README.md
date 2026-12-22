@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://go.dev"><img alt="Go 1.27" src="https://shieldcn.dev/badge/Go-1.27-171717.svg?variant=secondary&amp;logo=go&amp;logoColor=ffffff"></a>
-  <a href="https://nextjs.org"><img alt="Next.js 16.4.3" src="https://shieldcn.dev/badge/Next.js-16.4.3-171717.svg?variant=secondary&amp;logo=nextdotjs&amp;logoColor=ffffff"></a>
+  <a href="https://nextjs.org"><img alt="Next.js 16.4.6" src="https://shieldcn.dev/badge/Next.js-16.4.6-171717.svg?variant=secondary&amp;logo=nextdotjs&amp;logoColor=ffffff"></a>
   <a href="https://bun.sh"><img alt="Bun 1.4.4" src="https://shieldcn.dev/badge/Bun-1.4.4-171717.svg?variant=secondary&amp;logo=bun&amp;logoColor=ffffff"></a>
 </p>
 
