@@ -116,7 +116,7 @@ func (s *Service) next() (*jobs.Job, error) {
 	return nil, nil
 }
 
-// maxTransfers bounds parallel downloads. The worst case is three 64 MiB pieces
+// maxTransfers bounds parallel downloads. The worst case is three 64 MiB windows
 // with their upload buffers, which fits the 768 MiB worker limit.
 const maxTransfers = 3
 

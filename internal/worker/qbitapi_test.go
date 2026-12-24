@@ -282,3 +282,35 @@ func TestQbitServesNextToControlSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestQbitDeleteKeepsImportedTransferInDashboard(t *testing.T) {
+	online := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !online || !strings.HasSuffix(r.URL.Path, "/files/video-id") {
+			w.WriteHeader(404)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": "video-id", "parents": []string{"library-id"}})
+	}))
+	defer server.Close()
+	for _, want := range []string{"library-id", "movies-id"} {
+		online = want == "library-id"
+		s := newQbitService(t)
+		s.drive = drive.NewForTest(server.URL, server.Client())
+		c := newQbitClient(t, s)
+		j := &jobs.Job{ID: jobs.NewID(), Hash: qbitTestHash, Category: "radarr", Folder: "movies-id", Status: jobs.Complete, Seeding: true, Files: []drive.Transfer{{Path: "Film/info.txt", ID: "text-id", Size: 1, Verified: true}, {Path: "Film/film.mkv", ID: "video-id", Size: 9, Verified: true}}}
+		if err := s.store.Save(j); err != nil {
+			t.Fatal(err)
+		}
+		if w := c.form("torrents/delete", url.Values{"hashes": {qbitTestHash}, "deleteFiles": {"true"}}); w.Code != 200 || len(c.torrents("")) != 0 {
+			t.Fatal("imported transfer stayed in the app", w.Code)
+		}
+		kept, err := s.store.Find(j.ID)
+		if err != nil || kept == nil || kept.Folder != want || !kept.Seeding || len(kept.Files) != 2 {
+			t.Fatalf("imported transfer not kept as %s: %+v %v", want, kept, err)
+		}
+		if w := c.form("torrents/add", url.Values{"urls": {qbitTestMagnet}, "category": {"radarr"}}); w.Body.String() != "Ok." || len(c.torrents("radarr")) != 1 {
+			t.Fatal("the same release cannot be requested again", w.Body)
+		}
+	}
+}

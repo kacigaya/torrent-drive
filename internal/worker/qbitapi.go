@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -281,9 +283,45 @@ func (s *Service) qbitDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.stopAndRemove(ctx, j.ID); err != nil {
+	remove := s.stopAndRemove
+	if j.Status == jobs.Complete {
+		remove = s.keepImported
+	}
+	if err := remove(ctx, j.ID); err != nil {
 		http.Error(w, err.Error(), 500)
 	}
+}
+
+func (s *Service) keepImported(ctx context.Context, id string) error {
+	s.mu.Lock()
+	j, err := s.store.Find(id)
+	s.mu.Unlock()
+	if err != nil {
+		return errors.New("cannot read job metadata")
+	}
+	if j == nil {
+		return nil
+	}
+	folder := j.Folder
+	if len(j.Files) > 0 {
+		main := slices.MaxFunc(j.Files, func(a, b drive.Transfer) int { return cmp.Compare(a.Size, b.Size) })
+		if file, exists, err := s.drive.Get(ctx, main.ID); err == nil && exists && len(file.Parents) > 0 {
+			folder = file.Parents[0]
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if j, err = s.store.Find(id); err != nil {
+		return errors.New("cannot read job metadata")
+	}
+	if j == nil {
+		return nil
+	}
+	j.Category, j.Folder = "", folder
+	if s.store.Save(j) != nil {
+		return errors.New("cannot save job metadata")
+	}
+	return nil
 }
 
 func (s *Service) stopAndRemove(ctx context.Context, id string) error {

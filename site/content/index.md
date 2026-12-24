@@ -6,10 +6,10 @@ description: Docs for Torrent Drive, a self-hosted downloader that moves verifie
 # Torrent Drive documentation
 
 Torrent Drive downloads torrents into Google Drive. It never writes torrent
-payload to local disk. Each transfer requests one piece at a time, waits for the
-torrent library to verify it, and uploads the bytes with Google's resumable
-upload API. Up to three transfers run at once. Your server needs RAM for one
-piece per transfer, not disk space for the files.
+payload to local disk. Each transfer requests a small window of pieces, waits for the
+torrent library to verify them, and uploads the bytes with Google's resumable
+upload API. Up to three transfers run at once. Your server needs 64 MiB of
+RAM for the window of each transfer, not disk space for the files.
 
 ## Features
 

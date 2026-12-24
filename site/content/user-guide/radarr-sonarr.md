@@ -47,11 +47,14 @@ The bundled Compose files do not turn on this API.
   the CLI do not appear in Radarr or Sonarr.
 - A finished transfer is reported as moving for two minutes, so the mount can
   list all its files before the import.
-- After an import, the app removes the transfer from Torrent Drive. If you
-  clear it from the dashboard first, the app cannot import it.
-- Removing a transfer never deletes files in Google Drive, because imported
-  files keep their Drive IDs. Delete the files of a cancelled transfer yourself.
-- Seed goals are ignored, and removing a transfer stops its seeding.
+- After an import, the transfer stays in the dashboard, and **Open** shows the
+  library folder. You can seed it from there. It no longer appears in the app.
+- If you clear a transfer from the dashboard before the import, the app cannot
+  import it.
+- Removing a transfer in the app never deletes files in Google Drive, because
+  imported files keep their Drive IDs. Delete the files of a cancelled transfer
+  yourself.
+- Seed goals are ignored.
 - A failed transfer shows a warning. Remove and blocklist it in Radarr or Sonarr
   to search for another release.
 - A magnet must have a tracker. Links to `.torrent` files are not fetched.

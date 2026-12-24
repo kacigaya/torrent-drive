@@ -24,18 +24,25 @@ var MaxPeerDataPerClient int64 = 4 << 30
 // maxHeap is for the whole process, so all parallel transfers share it.
 const maxHeap = 384 << 20
 
-// PieceSource reads verified torrent bytes. It downloads one piece at a time
-// into the RAM store and releases the previous piece first.
+// WindowBytes bounds the pieces of one transfer in RAM. The library downloads the
+// whole window in the background, also while Drive receives an upload chunk.
+// Tests lower it.
+var WindowBytes int64 = MaxPiece
+
+// PieceSource reads verified torrent bytes. It keeps a window of pieces in the
+// RAM store that starts at the piece being read.
 type PieceSource struct {
 	t             *torrent.Torrent
 	store         *Store
 	current       int
+	window        map[int]bool
 	writeErrors   chan error
 	peerDataLimit int64
+	windowBytes   int64
 }
 
 func NewPieceSource(t *torrent.Torrent, s *Store) *PieceSource {
-	p := &PieceSource{t: t, store: s, current: -1, writeErrors: make(chan error, 1), peerDataLimit: MaxPeerDataPerClient}
+	p := &PieceSource{t: t, store: s, current: -1, window: map[int]bool{}, writeErrors: make(chan error, 1), peerDataLimit: MaxPeerDataPerClient, windowBytes: WindowBytes}
 	t.SetOnWriteChunkError(p.onWriteError)
 	return p
 }
@@ -71,6 +78,43 @@ func (p *PieceSource) onWriteError(err error) {
 	}
 }
 
+// slide moves the window so that it starts at index. Buffers are ready before
+// the library may request a piece.
+func (p *PieceSource) slide(index int) error {
+	info := p.t.Info()
+	end := min(index+int(max(1, p.windowBytes/info.PieceLength)), p.t.NumPieces())
+	for i := range p.window {
+		if i >= index && i < end {
+			continue
+		}
+		p.t.Piece(i).SetPriority(torrent.PiecePriorityNone)
+		if !p.store.release(i, i >= end) {
+			p.t.Piece(i).SetPriority(torrent.PiecePriorityReadahead)
+			continue
+		}
+		p.t.Piece(i).UpdateCompletion()
+		delete(p.window, i)
+	}
+	for i := index; i < end; i++ {
+		priority := torrent.PiecePriorityReadahead
+		if i == index {
+			priority = torrent.PiecePriorityNow
+		}
+		if !p.window[i] {
+			if err := p.store.begin(i, int(info.Piece(i).Length())); err != nil {
+				return err
+			}
+			p.window[i] = true
+			p.t.Piece(i).UpdateCompletion()
+		} else if i != index {
+			continue
+		}
+		p.t.Piece(i).SetPriority(priority)
+	}
+	p.current = index
+	return nil
+}
+
 func (p *PieceSource) selectPiece(ctx context.Context, index int) error {
 	if err := p.checkBudget(); err != nil {
 		return err
@@ -78,17 +122,9 @@ func (p *PieceSource) selectPiece(ctx context.Context, index int) error {
 	if p.current == index {
 		return nil
 	}
-	if p.current >= 0 {
-		p.t.Piece(p.current).SetPriority(torrent.PiecePriorityNone)
-		p.store.release()
-		p.t.Piece(p.current).UpdateCompletion()
-	}
-	if err := p.store.begin(index, int(p.t.Info().Piece(index).Length())); err != nil {
+	if err := p.slide(index); err != nil {
 		return err
 	}
-	p.current = index
-	p.t.Piece(index).UpdateCompletion()
-	p.t.Piece(index).SetPriority(torrent.PiecePriorityHigh)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	deadline := time.NewTimer(10 * time.Minute)
