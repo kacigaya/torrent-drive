@@ -120,7 +120,7 @@ func qbitProgress(uploaded, size int64) float64 {
 
 func (c *QbitConfig) torrent(j *jobs.Job, now time.Time) qbitTorrent {
 	view, savePath := j.View(), c.Categories[j.Category].Path
-	t := qbitTorrent{Hash: j.Hash, Name: j.Name, Size: view.Total, Progress: qbitProgress(view.Uploaded, view.Total), ETA: qbitUnknownETA, State: qbitState(j, now), Category: j.Category, SavePath: savePath, ContentPath: savePath}
+	t := qbitTorrent{Hash: j.Hash, Name: view.Name, Size: view.Total, Progress: qbitProgress(view.Uploaded, view.Total), ETA: qbitUnknownETA, State: qbitState(j, now), Category: j.Category, SavePath: savePath, ContentPath: savePath}
 	if t.Name == "" {
 		t.Name = j.Hash
 	}

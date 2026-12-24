@@ -4,6 +4,7 @@ package jobs
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"net/url"
 	"time"
 
 	"github.com/kacigaya/torrent-drive/internal/drive"
@@ -82,6 +83,11 @@ func (j *Job) View() View {
 		if f.Verified {
 			v.Verified++
 			v.Results = append(v.Results, Result{f.Path, f.ID, f.Size, f.SHA256})
+		}
+	}
+	if v.Name == "" {
+		if u, err := url.Parse(j.Magnet); err == nil {
+			v.Name = u.Query().Get("dn")
 		}
 	}
 	return v
