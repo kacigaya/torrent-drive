@@ -7,13 +7,16 @@ description: Torrent Drive size, memory, CPU, speed, and peer limits, and what t
 
 ## Fixed limits
 
-- One active torrent, up to 256 GiB and 4,096 files.
-- One piece up to 64 MiB, and an 8 MiB upload buffer.
+- Up to three active torrents, each up to 256 GiB and 4,096 files.
+- Per active torrent: one piece up to 64 MiB, and an 8 MiB upload buffer.
 - Worker: 768 MiB RAM, no swap, two CPUs, and 128 processes or threads.
 - Dashboard: 128 MiB RAM, no swap, and half of one CPU.
-- Torrent download and Drive upload: 16 MiB/s each.
-- At most 32 connected peers and four connection attempts at a time.
-- At most 16 retained jobs and 128 MiB of job metadata.
+- Torrent download: 16 MiB/s per transfer. Drive upload: 16 MiB/s, shared by all
+  transfers.
+- Per active torrent: at most 32 connected peers and four connection attempts
+  at a time.
+- At most 16 unfinished jobs. Finished jobs stay listed until you clear them.
+- 128 MiB of job metadata, for all jobs.
 - Peer uploads are off by default, per job, and at most 16 MiB/s.
 - At most four finished transfers seeding at a time, read back from Drive in
   1 MiB blocks with a 16 MiB cache.

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// MaxJobs bounds the queue, including finished jobs not yet cleared.
+	// MaxJobs bounds unfinished jobs. Finished jobs count only toward stateBudget.
 	MaxJobs        = 16
 	maxManifest    = 8 << 20
 	stateBudget    = 128 << 20

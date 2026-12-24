@@ -8,6 +8,10 @@ The worker uses a private Unix socket. Any process that can connect to it can
 submit work to the configured Google Drive account. Do not mount that socket
 into unrelated containers.
 
+The optional qBittorrent-compatible API is off by default. It uses plain HTTP
+and one password. Anyone with that password can add transfers and remove those
+that came through this API. Keep it on loopback or a private network.
+
 Keep these private:
 
 1. Google OAuth client files and refresh tokens.
@@ -15,6 +19,7 @@ Keep these private:
 3. Torrent metadata and private tracker URLs.
 4. Resumable upload session URLs and backups.
 5. VPN keys and `.env` files.
+6. The qBittorrent API config file.
 
 The worker stores torrent payload only in its bounded RAM store. Compose sets
 memory and swap limits. Do not remove them. Generated core dumps are disabled.

@@ -36,6 +36,7 @@ a fake Drive server. It covers:
 4. Pause, retry, clear, and worker refresh state changes.
 5. Browser origin checks, API routes, private headers, and CSP hashes.
 6. Runtime settings and OAuth client and callback checks.
+7. The qBittorrent-compatible API: login, submissions, states, and removal.
 
 Large-torrent tests check metadata limits only. They do not transfer 200 GiB.
 

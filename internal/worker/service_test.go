@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -261,11 +262,11 @@ func TestClearRemovesInactiveJobs(t *testing.T) {
 		s.Handler().ServeHTTP(w, httptest.NewRequest("POST", path, nil))
 		return w.Code
 	}
-	s.active = queued.ID
+	s.active[queued.ID] = func() {}
 	if post("/jobs/"+queued.ID+"/clear") != 409 {
 		t.Fatal("cleared the active job")
 	}
-	s.active = ""
+	delete(s.active, queued.ID)
 	if post("/jobs/"+paused.ID+"/clear") != 204 {
 		t.Fatal("cannot remove a paused job")
 	}
@@ -282,4 +283,109 @@ func TestClearRemovesInactiveJobs(t *testing.T) {
 	if err != nil || len(jobs) != 1 || jobs[0].ID != queued.ID {
 		t.Fatal("clear changed the wrong jobs")
 	}
+}
+
+func TestQueueLimitIgnoresFinishedJobs(t *testing.T) {
+	s := New(t.TempDir(), nil)
+	save := func(count int, status string) {
+		for range count {
+			if err := s.store.Save(&jobs.Job{ID: jobs.NewID(), Status: status}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	save(jobs.MaxJobs+4, jobs.Complete)
+	for _, status := range []string{jobs.Queued, jobs.Running, jobs.RetryWait, jobs.Paused, jobs.Failed} {
+		save(3, status)
+	}
+	req := Submission{Folder: "parent-id", Magnet: "magnet:?xt=urn:btih:0123456789012345678901234567890123456789", PublicDiscovery: true}
+	if _, err := s.Submit(req); err != nil {
+		t.Fatal("finished jobs blocked a new job", err)
+	}
+	if _, err := s.Submit(req); err == nil {
+		t.Fatal("queue accepted more than 16 unfinished jobs")
+	}
+}
+
+func blockingDrive(t *testing.T) *drive.Client {
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	t.Cleanup(server.Close)
+	return drive.NewForTest(server.URL, server.Client())
+}
+
+func waitForStatuses(t *testing.T, s *Service, want ...string) []*jobs.Job {
+	t.Helper()
+	var got []string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		list, err := s.store.List()
+		s.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = nil
+		for _, j := range list {
+			got = append(got, j.Status)
+		}
+		if slices.Equal(got, want) {
+			return list
+		}
+	}
+	t.Fatalf("job statuses are %v, want %v", got, want)
+	return nil
+}
+
+func queueJobs(t *testing.T, s *Service, count int) {
+	t.Helper()
+	for i := range count {
+		if err := s.store.Save(&jobs.Job{ID: jobs.NewID(), Folder: "parent-id", Status: jobs.Queued, Created: time.Unix(int64(i), 0)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLoopRunsThreeTransfersAndFillsFreedSlot(t *testing.T) {
+	s := New(t.TempDir(), blockingDrive(t))
+	queueJobs(t, s, 5)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- s.loop(ctx) }()
+	list := waitForStatuses(t, s, "running", "running", "running", "queued", "queued")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/jobs/"+list[1].ID+"/pause", nil))
+	if w.Code != 202 {
+		t.Fatal("cannot pause one of several transfers", w.Code)
+	}
+	waitForStatuses(t, s, "running", "paused", "running", "running", "queued")
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	waitForStatuses(t, s, "queued", "paused", "queued", "queued", "queued")
+	if len(s.active) != 0 {
+		t.Fatal("stopped transfers stayed active")
+	}
+}
+
+func TestLoopFailureRequeuesOtherTransfers(t *testing.T) {
+	s := New(t.TempDir(), blockingDrive(t))
+	queueJobs(t, s, 2)
+	done := make(chan error, 1)
+	go func() { done <- s.loop(t.Context()) }()
+	waitForStatuses(t, s, "running", "running")
+	broken := filepath.Join(s.store.Dir, "broken.json")
+	if err := os.WriteFile(broken, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("state failure was hidden")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("loop did not stop its transfers")
+	}
+	os.Remove(broken)
+	waitForStatuses(t, s, "queued", "queued")
 }

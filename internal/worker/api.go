@@ -81,7 +81,7 @@ func (s *Service) clearCompleted(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	for _, j := range list {
-		if j.Status == jobs.Complete && s.active != j.ID {
+		if j.Status == jobs.Complete && s.active[j.ID] == nil {
 			s.seeds.stop(j.ID)
 			if s.store.Remove(j.ID) != nil {
 				http.Error(w, "cannot remove job metadata", 500)
@@ -106,13 +106,13 @@ func (s *Service) jobAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "job not found", 404)
 		return
 	}
-	if s.active == id {
+	if cancel := s.active[id]; cancel != nil {
 		if action != "pause" {
 			http.Error(w, "job is active", 409)
 			return
 		}
 		// The run loop sees the cancelled context and saves the job as paused.
-		s.cancel()
+		cancel()
 		w.WriteHeader(202)
 		return
 	}

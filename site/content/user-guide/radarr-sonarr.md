@@ -1,0 +1,59 @@
+---
+title: Radarr and Sonarr
+description: Use Torrent Drive as the download client for Radarr and Sonarr, so Seerr requests are searched and saved to Google Drive.
+---
+
+# Radarr and Sonarr
+
+The worker can serve a small qBittorrent-compatible API. Radarr and Sonarr then
+use Torrent Drive as a download client. Seerr sends requests to them, they
+search your indexers, and Torrent Drive saves the chosen release to Google Drive.
+
+Radarr and Sonarr must see the Drive folders on disk, for example through an
+`rclone` mount of the same Google account.
+
+## Set up
+
+1. Create one Drive folder for each app, inside the mounted part of your Drive.
+   Keep them outside the Radarr and Sonarr library folders.
+2. Get the folder IDs with `torrent-drive folders --parent PARENT_ID`.
+3. Save a private config file that only the worker can read:
+
+   ```json
+   {
+     "listen": "127.0.0.1:8090",
+     "username": "arr",
+     "password": "A_RANDOM_PASSWORD_OF_16_OR_MORE_CHARACTERS",
+     "categories": {
+       "radarr": {"folder": "DRIVE_FOLDER_ID", "path": "/data/Downloads/radarr"},
+       "sonarr": {"folder": "DRIVE_FOLDER_ID", "path": "/data/Downloads/sonarr"}
+     }
+   }
+   ```
+
+   `path` is the same folder as Radarr or Sonarr sees it. `listen` needs an IP
+   address that they can reach.
+4. Start the worker with `--qbittorrent-api /path/to/config.json`.
+5. In Radarr and Sonarr, add a **qBittorrent** download client. Enter the host,
+   port, username, password, and category. Leave the post-import category empty,
+   keep both priorities on **Last**, and keep **Remove Completed** on.
+
+The bundled Compose files do not turn on this API.
+
+## What to expect
+
+- The API uses plain HTTP. Keep it on loopback or a private network.
+- Only the categories in the config file exist. Transfers from the dashboard or
+  the CLI do not appear in Radarr or Sonarr.
+- A finished transfer is reported as moving for two minutes, so the mount can
+  list all its files before the import.
+- After an import, the app removes the transfer from Torrent Drive. If you
+  clear it from the dashboard first, the app cannot import it.
+- Removing a transfer never deletes files in Google Drive, because imported
+  files keep their Drive IDs. Delete the files of a cancelled transfer yourself.
+- Seed goals are ignored, and removing a transfer stops its seeding.
+- A failed transfer shows a warning. Remove and blocklist it in Radarr or Sonarr
+  to search for another release.
+- A magnet must have a tracker. Links to `.torrent` files are not fetched.
+- The queue holds 16 unfinished transfers, including those from the dashboard.
+  When it is full, new releases are refused. Finished transfers do not count.

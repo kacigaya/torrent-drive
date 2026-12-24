@@ -21,6 +21,9 @@ var ErrDiscoveryRestart = errors.New("restart with private torrent discovery dis
 // MaxPeerDataPerClient bounds library memory growth per client. Tests lower it.
 var MaxPeerDataPerClient int64 = 4 << 30
 
+// maxHeap is for the whole process, so all parallel transfers share it.
+const maxHeap = 384 << 20
+
 // PieceSource reads verified torrent bytes. It downloads one piece at a time
 // into the RAM store and releases the previous piece first.
 type PieceSource struct {
@@ -44,7 +47,13 @@ func (p *PieceSource) checkBudget() error {
 	}
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
-	if memory.HeapAlloc >= 256<<20 {
+	if memory.HeapAlloc < maxHeap {
+		return nil
+	}
+	// HeapAlloc includes garbage. Restart only when live memory is over the limit.
+	runtime.GC()
+	runtime.ReadMemStats(&memory)
+	if memory.HeapAlloc >= maxHeap {
 		return ErrRecycleClient
 	}
 	return nil

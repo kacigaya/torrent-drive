@@ -1,4 +1,4 @@
-// Package worker runs queued jobs one at a time and serves the control API
+// Package worker runs up to three queued jobs at a time and serves the control API
 // on a local Unix socket.
 package worker
 
@@ -29,7 +29,11 @@ type Submission struct {
 	Folder          string `json:"folder"`
 	Magnet          string `json:"magnet,omitempty"`
 	Torrent         []byte `json:"torrent,omitempty"`
+	Category        string `json:"-"`
+	Paused          bool   `json:"-"`
 }
+
+var errOtherCategory = errors.New("torrent is already queued in another category")
 
 // QbitImport copies an existing qBittorrent torrent into a new job.
 type QbitImport struct {
@@ -39,19 +43,19 @@ type QbitImport struct {
 
 type Service struct {
 	UploadRate int
+	Qbit       *QbitConfig
 	store      jobs.Store
 	drive      *drive.Client
 	seeds      *seeds
 	uploads    *rate.Limiter
 	seedMu     sync.Mutex
-	// mu guards the store and the active job fields.
+	// mu guards the store and active, which maps running job IDs to their cancel functions.
 	mu     sync.Mutex
-	active string
-	cancel context.CancelFunc
+	active map[string]context.CancelFunc
 }
 
 func New(stateDir string, d *drive.Client) *Service {
-	return &Service{store: jobs.Store{Dir: stateDir}, drive: d, seeds: newSeeds(d)}
+	return &Service{store: jobs.Store{Dir: stateDir}, drive: d, seeds: newSeeds(d), active: map[string]context.CancelFunc{}}
 }
 
 func (s *Service) save(j *jobs.Job) error {
@@ -70,19 +74,30 @@ func (s *Service) Submit(req Submission) (*jobs.Job, error) {
 	if (req.Magnet == "") == (len(req.Torrent) == 0) {
 		return nil, errors.New("provide one magnet link or torrent file")
 	}
+	var spec *torrent.TorrentSpec
 	if req.Magnet != "" {
 		if len(req.Magnet) > 16384 {
 			return nil, errors.New("magnet link exceeds 16 KiB")
 		}
-		spec, err := torrent.TorrentSpecFromMagnetUri(req.Magnet)
-		if err != nil {
+		var err error
+		if spec, err = torrent.TorrentSpecFromMagnetUri(req.Magnet); err != nil {
 			return nil, errors.New("invalid magnet link")
 		}
 		if !swarm.HasTrackers(spec) && !req.PublicDiscovery {
 			return nil, errors.New("magnet requires a tracker; use --public-discovery only for a public DHT-only magnet")
 		}
-	} else if _, err := swarm.ReadMetainfo(req.Torrent); err != nil {
-		return nil, err
+	} else {
+		mi, err := swarm.ReadMetainfo(req.Torrent)
+		if err != nil {
+			return nil, err
+		}
+		if spec, err = torrent.TorrentSpecFromMetaInfoErr(mi); err != nil {
+			return nil, errors.New("invalid torrent specification")
+		}
+	}
+	hash := spec.InfoHash.HexString()
+	if spec.InfoHash.IsZero() {
+		hash = spec.InfoHashV2.Value.HexString()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -90,14 +105,33 @@ func (s *Service) Submit(req Submission) (*jobs.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(list) >= jobs.MaxJobs {
-		return nil, errors.New("queue holds 16 jobs; archive completed job metadata first")
+	if req.Category != "" {
+		for _, j := range list {
+			if j.Hash == hash && j.Category == req.Category {
+				return j, nil
+			}
+			if j.Hash == hash && j.Category != "" {
+				return nil, errOtherCategory
+			}
+		}
+	}
+	unfinished := 0
+	for _, j := range list {
+		if j.Status != jobs.Complete {
+			unfinished++
+		}
+	}
+	if unfinished >= jobs.MaxJobs {
+		return nil, errors.New("queue holds 16 unfinished jobs; wait for one to finish or clear one first")
 	}
 	// Reserve room for the manifest to grow as files and checkpoints are added.
 	if err = s.store.CheckSpace(int64(len(req.Torrent)) + 16<<20); err != nil {
 		return nil, err
 	}
-	j := &jobs.Job{ID: jobs.NewID(), Folder: req.Folder, Magnet: req.Magnet, PublicDiscovery: req.PublicDiscovery, PeerUpload: req.PeerUpload, Status: jobs.Queued, Created: time.Now().UTC()}
+	j := &jobs.Job{ID: jobs.NewID(), Folder: req.Folder, Magnet: req.Magnet, PublicDiscovery: req.PublicDiscovery, PeerUpload: req.PeerUpload, Status: jobs.Queued, Created: time.Now().UTC(), Hash: hash, Category: req.Category}
+	if req.Paused {
+		j.Status = jobs.Paused
+	}
 	if len(req.Torrent) > 0 {
 		if err = s.store.SaveTorrent(j.ID, req.Torrent); err != nil {
 			return nil, err
@@ -147,8 +181,24 @@ func (s *Service) Serve(ctx context.Context, socket string) error {
 	}
 	defer s.seeds.close()
 	go s.resumeSeeding(ctx)
-	server := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
-	done := make(chan error, 1)
+	server := newServer(s.Handler())
+	servers := []*http.Server{server}
+	done := make(chan error, 2)
+	if s.Qbit != nil {
+		qbitListener, err := net.Listen("tcp", s.Qbit.Listen)
+		if err != nil {
+			return errors.New("cannot listen on the qBittorrent API address")
+		}
+		qbitServer := newServer(s.QbitHandler())
+		servers = append(servers, qbitServer)
+		go func() {
+			if err := qbitServer.Serve(qbitListener); !errors.Is(err, http.ErrServerClosed) {
+				done <- errors.New("qBittorrent API failed")
+				stop()
+			}
+		}()
+		log.Print("qBittorrent API ready")
+	}
 	go func() {
 		err := s.loop(ctx)
 		done <- err
@@ -160,13 +210,19 @@ func (s *Service) Serve(ctx context.Context, socket string) error {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		server.Shutdown(shutdown)
+		for _, server := range servers {
+			server.Shutdown(shutdown)
+		}
 	}()
 	log.Print("control socket ready; torrent payload storage is RAM only")
 	if err = server.Serve(listener); errors.Is(err, http.ErrServerClosed) {
 		return <-done
 	}
 	return errors.New("control socket failed")
+}
+
+func newServer(handler http.Handler) *http.Server {
+	return &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
 }
 
 func (s *Service) resumeSeeding(ctx context.Context) {

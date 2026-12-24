@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { MorphIcon, type IconNode } from "morphicons/react";
-import { ArrowDownToLineIcon, FileIcon, UploadIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon } from "lucide-react";
+import { ArrowDownToLineIcon, FileIcon, UploadIcon, ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
@@ -315,7 +315,7 @@ function JobRow({ job, reload, connected }: { job: Job; reload: () => Promise<vo
   return <FramePanel className="p-4"><article aria-labelledby={`name-${job.id}`}>
     <div className="flex items-start justify-between gap-4">
       <div className="min-w-0">
-        <h3 id={`name-${job.id}`} className="font-medium text-sm/snug">{job.name ? breakable(job.name) : "Resolving torrent metadata"}</h3>
+        <h3 id={`name-${job.id}`} className="font-medium text-sm/snug">{job.name ? breakable(job.name) : "Name appears when the transfer starts"}</h3>
         <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs tabular-nums">
           <Badge variant={badgeVariant[job.status] ?? "secondary"}>{states[job.status] ?? "Unknown state"}</Badge>
           {job.total_bytes > 0 && <span>{complete ? bytes(job.total_bytes) : `${bytes(job.uploaded_bytes)} of ${bytes(job.total_bytes)}`}</span>}
@@ -340,12 +340,24 @@ function JobRow({ job, reload, connected }: { job: Job; reload: () => Promise<vo
   </article></FramePanel>;
 }
 
+const VISIBLE_JOBS = 4;
+
 function JobSection({ title, jobs, reload, connected, clearable = false }: { title: string; jobs: Job[]; reload: () => Promise<void>; connected: boolean; clearable?: boolean }) {
   const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  const row = (job: Job) => <JobRow key={job.id} job={job} reload={reload} connected={connected} />;
+  const hidden = jobs.slice(VISIBLE_JOBS);
   return <section aria-labelledby={id}>
     <Frame>
       <FrameHeader className="flex-row items-center justify-between px-4 py-2.5"><FrameTitle><h2 id={id}>{title}</h2></FrameTitle><div className="flex items-center gap-3"><span className="text-muted-foreground text-sm tabular-nums">{jobs.length}</span>{clearable && <ClearAll reload={reload} connected={connected} />}</div></FrameHeader>
-      {jobs.map(job => <JobRow key={job.id} job={job} reload={reload} connected={connected} />)}
+      {jobs.slice(0, VISIBLE_JOBS).map(row)}
+      {hidden.length > 0 && <Collapsible open={expanded} onOpenChange={setExpanded}>
+        <CollapsiblePanel><div className="flex flex-col gap-1 pt-1">{hidden.map(row)}</div></CollapsiblePanel>
+        <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="mt-1 w-full" />}>
+          <ChevronDownIcon aria-hidden="true" className={cn("transition-transform motion-reduce:transition-none", expanded && "rotate-180")} />
+          {expanded ? "Show less" : `Show ${hidden.length} more`}
+        </CollapsibleTrigger>
+      </Collapsible>}
     </Frame>
   </section>;
 }
@@ -644,8 +656,8 @@ export default function Dashboard() {
 function DashboardContent({ config }: { config: RuntimeConfig }) {
   const { jobs, speeds, connected, error, reload } = useTransfers();
   useStatusToasts(jobs);
-  const running = jobs?.find(job => job.status === "running");
-  const queued = jobs?.filter(job => job.status !== "complete" && job !== running) ?? [];
+  const running = jobs?.filter(job => job.status === "running") ?? [];
+  const queued = jobs?.filter(job => job.status !== "complete" && job.status !== "running") ?? [];
   // Newest completed transfers first.
   const completed = jobs?.filter(job => job.status === "complete").reverse() ?? [];
   const active = jobs?.filter(job => job.status !== "complete") ?? [];
@@ -666,8 +678,8 @@ function DashboardContent({ config }: { config: RuntimeConfig }) {
         <div className="grid min-w-0 gap-6">
           {!jobs
             ? <LoadingTransfers error={error} />
-            : running
-              ? <section aria-label="Current transfer"><CurrentTransfer job={running} speed={speeds[running.id] ?? null} reload={reload} connected={connected} /></section>
+            : running.length
+              ? <section aria-label="Current transfers" className="grid min-w-0 gap-6">{running.map(job => <CurrentTransfer key={job.id} job={job} speed={speeds[job.id] ?? null} reload={reload} connected={connected} />)}</section>
               : <Card><Empty className="py-12">
                   <EmptyHeader>
                     <EmptyMedia variant="icon"><ArrowDownToLineIcon aria-hidden="true" /></EmptyMedia>

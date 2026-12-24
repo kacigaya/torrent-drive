@@ -65,6 +65,7 @@ func run(args []string) error {
 	uploadRate := fs.Int("upload-rate", 1024, "Maximum KiB/s that peers of public torrents may download from a job with peer uploads on; 0 turns peer uploads off")
 	peerUpload := fs.Bool("peer-upload", false, "Let peers of a public torrent download from this job while it runs")
 	vpn := fs.Bool("vpn-dns", false, "Resolve through Gluetun DNS at 127.0.0.1")
+	qbitConfig := fs.String("qbittorrent-api", "", "Optional JSON config that serves a qBittorrent-compatible API to Radarr and Sonarr")
 	webListen := fs.String("listen", "127.0.0.1:8080", "Loopback dashboard address")
 	webSocket := fs.String("http-socket", "", "Dashboard HTTP socket for Caddy")
 	webOrigin := fs.String("origin", web.DefaultOrigin, "Exact browser origin allowed to access the dashboard")
@@ -104,6 +105,11 @@ func run(args []string) error {
 		}
 		w := worker.New(*state, d)
 		w.UploadRate = *uploadRate
+		if *qbitConfig != "" {
+			if w.Qbit, err = worker.LoadQbitConfig(*qbitConfig); err != nil {
+				return err
+			}
+		}
 		return w.Serve(ctx, *socket)
 	}
 
