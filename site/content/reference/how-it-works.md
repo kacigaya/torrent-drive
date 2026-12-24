@@ -15,7 +15,8 @@ description: How Torrent Drive streams verified torrent pieces through a RAM win
    [resumable upload API](https://developers.google.com/workspace/drive/api/guides/manage-uploads).
 5. It saves the acknowledged offset and a hash checkpoint as private metadata.
 
-The RAM store holds one piece. When the next piece starts, the previous one is
+Up to three transfers run at the same time. Each one has its own torrent client
+and RAM store, which holds one piece. When the next piece starts, the previous one is
 released. No storage path exists for torrent payload.
 
 ## Verification

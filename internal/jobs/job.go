@@ -36,6 +36,8 @@ type Job struct {
 	ID              string           `json:"id"`
 	Folder          string           `json:"folder"`
 	Magnet          string           `json:"magnet,omitempty"`
+	Hash            string           `json:"hash,omitempty"`
+	Category        string           `json:"category,omitempty"`
 	Name            string           `json:"name,omitempty"`
 	Status          string           `json:"status"`
 	Created         time.Time        `json:"created"`

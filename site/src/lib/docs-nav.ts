@@ -22,6 +22,7 @@ export const NAV: NavSection[] = [
     items: [
       { title: "Usage", href: "/docs/user-guide/usage" },
       { title: "Remote Access", href: "/docs/user-guide/remote-access" },
+      { title: "Radarr and Sonarr", href: "/docs/user-guide/radarr-sonarr" },
       { title: "VPN Routing", href: "/docs/user-guide/vpn" },
       { title: "Backups and Updates", href: "/docs/user-guide/backups-and-updates" },
       { title: "Native Build", href: "/docs/user-guide/native-build" },

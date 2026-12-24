@@ -17,64 +17,108 @@ import (
 	"github.com/kacigaya/torrent-drive/internal/swarm"
 )
 
-// loop runs one job at a time until ctx ends. It returns an error when job
-// state cannot be saved, or swarm.ErrRecycleClient to request a restart.
+// loop runs up to maxTransfers jobs until ctx ends. It returns an error when
+// job state cannot be saved, or swarm.ErrRecycleClient to request a restart.
+// Before it returns, it stops the other transfers and saves them as queued.
 func (s *Service) loop(ctx context.Context) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	results := make(chan error)
+	running := 0
+	var failure error
 	for ctx.Err() == nil {
-		s.mu.Lock()
-		j, err := s.next()
-		if err != nil {
-			s.mu.Unlock()
-			return errors.New("cannot read job state; worker stopped")
-		}
-		if j == nil {
-			s.mu.Unlock()
-			select {
-			case <-ctx.Done():
-			case <-time.After(time.Second):
+		if running < maxTransfers {
+			j, jobCtx, err := s.claim(ctx)
+			if err != nil {
+				failure = err
+				break
 			}
-			continue
+			if j != nil {
+				running++
+				go func() { results <- s.run(ctx, jobCtx, j) }()
+				continue
+			}
 		}
-		j.Status, j.Error = jobs.Running, ""
-		jobCtx, cancel := context.WithCancel(ctx)
-		s.active, s.cancel = j.ID, cancel
-		err = s.store.Save(j)
-		startUploaded := j.UploadedBytes()
-		s.mu.Unlock()
-		if err == nil {
-			err = s.runJob(jobCtx, j)
+		select {
+		case err := <-results:
+			running--
+			if err != nil {
+				failure = err
+				stop()
+			}
+		case <-ctx.Done():
+		case <-time.After(time.Second):
 		}
-		s.mu.Lock()
-		interrupted := jobCtx.Err() != nil
-		cancel()
-		s.active, s.cancel = "", nil
-		finishAttempt(j, err, ctx.Err() != nil, interrupted, startUploaded)
-		saveErr := s.store.Save(j)
-		s.mu.Unlock()
-		if saveErr != nil {
-			return errors.New("cannot save job result; worker stopped")
+	}
+	stop()
+	for ; running > 0; running-- {
+		if err := <-results; failure == nil {
+			failure = err
 		}
-		log.Printf("job %s: %s", j.ID, j.Status)
-		if errors.Is(err, swarm.ErrRecycleClient) || errors.Is(err, swarm.ErrDiscoveryRestart) {
-			return swarm.ErrRecycleClient
-		}
+	}
+	return failure
+}
+
+// claim marks the next ready job as running, or returns nil when none is ready.
+func (s *Service) claim(ctx context.Context) (*jobs.Job, context.Context, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, err := s.next()
+	if err != nil {
+		return nil, nil, errors.New("cannot read job state; worker stopped")
+	}
+	if j == nil {
+		return nil, nil, nil
+	}
+	j.Status, j.Error = jobs.Running, ""
+	if s.store.Save(j) != nil {
+		return nil, nil, errors.New("cannot save job state; worker stopped")
+	}
+	jobCtx, cancel := context.WithCancel(ctx)
+	s.active[j.ID] = cancel
+	return j, jobCtx, nil
+}
+
+// run makes one attempt at a claimed job and saves the outcome.
+func (s *Service) run(ctx, jobCtx context.Context, j *jobs.Job) error {
+	startUploaded := j.UploadedBytes()
+	err := s.runJob(jobCtx, j)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	interrupted := jobCtx.Err() != nil
+	s.active[j.ID]()
+	delete(s.active, j.ID)
+	finishAttempt(j, err, ctx.Err() != nil, interrupted, startUploaded)
+	if s.store.Save(j) != nil {
+		return errors.New("cannot save job result; worker stopped")
+	}
+	log.Printf("job %s: %s", j.ID, j.Status)
+	if errors.Is(err, swarm.ErrRecycleClient) || errors.Is(err, swarm.ErrDiscoveryRestart) {
+		return swarm.ErrRecycleClient
 	}
 	return nil
 }
 
-// next returns the oldest job that is ready to run, or nil.
+// next returns the oldest inactive job that is ready to run, or nil.
 func (s *Service) next() (*jobs.Job, error) {
 	list, err := s.store.List()
 	if err != nil {
 		return nil, err
 	}
 	for _, j := range list {
+		if s.active[j.ID] != nil {
+			continue
+		}
 		if j.Status == jobs.Queued || j.Status == jobs.Running || j.Status == jobs.RetryWait && !time.Now().Before(j.RetryAt) {
 			return j, nil
 		}
 	}
 	return nil, nil
 }
+
+// maxTransfers bounds parallel downloads. The worst case is three 64 MiB pieces
+// with their upload buffers, which fits the 768 MiB worker limit.
+const maxTransfers = 3
 
 func backoff(attempt int) time.Duration { return time.Duration(1<<min(attempt, 8)) * time.Second }
 

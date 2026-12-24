@@ -24,9 +24,10 @@
   <a href="https://kacigaya.github.io/torrent-drive/docs/reference/limits/">Limits</a>
 </p>
 
-Torrent Drive downloads torrents straight into Google Drive. The worker fetches
-one verified piece at a time into a fixed RAM window and streams it with
-resumable uploads. Your server needs RAM for one piece, not disk for the file.
+Torrent Drive downloads torrents straight into Google Drive. Each transfer
+fetches one verified piece at a time into a fixed RAM window and streams it with
+resumable uploads. Up to three transfers run at once. Your server needs RAM for
+one piece per transfer, not disk for the files.
 
 ## Features
 
@@ -34,6 +35,8 @@ resumable uploads. Your server needs RAM for one piece, not disk for the file.
 - Get the original files and folder tree in Google Drive.
 - Verify torrent pieces before upload and Drive checksums after upload.
 - Resume interrupted uploads from saved checkpoints.
+- Work as a download client for Radarr and Sonarr, through a
+  [qBittorrent-compatible API](https://kacigaya.github.io/torrent-drive/docs/user-guide/radarr-sonarr/).
 - Run with Docker Compose on Linux ARM64 and AMD64, with an optional VPN.
 
 ## Quick start
