@@ -22,7 +22,7 @@ import (
 
 const (
 	qbitTestHash   = "0123456789abcdef0123456789abcdef01234567"
-	qbitTestMagnet = "magnet:?xt=urn:btih:" + qbitTestHash + "&tr=http%3A%2F%2Ftracker.invalid%2Fannounce"
+	qbitTestMagnet = "magnet:?xt=urn:btih:" + qbitTestHash + "&dn=Legal+Show+%5Btest%5D&tr=http%3A%2F%2Ftracker.invalid%2Fannounce"
 )
 
 type qbitClient struct {
@@ -118,7 +118,7 @@ func TestQbitAPIAddsListsAndRemovesMagnet(t *testing.T) {
 		}
 	}
 	list := c.torrents("radarr")
-	if len(list) != 1 || list[0].Hash != qbitTestHash || list[0].State != "queuedDL" || list[0].Category != "radarr" || list[0].Name == "" {
+	if len(list) != 1 || list[0].Hash != qbitTestHash || list[0].State != "queuedDL" || list[0].Category != "radarr" || list[0].Name != "Legal Show [test]" {
 		t.Fatalf("wrong torrent list: %+v", list)
 	}
 	if len(c.torrents("sonarr")) != 0 {
