@@ -108,8 +108,8 @@ export default function Home() {
             Torrents to Google Drive, with no payload on disk
           </h1>
           <p className="mt-6 max-w-2xl text-pretty text-lg text-muted-foreground">
-            Torrent Drive downloads one verified piece at a time into a fixed
-            RAM window and streams it to Google Drive with resumable uploads.
+            Torrent Drive downloads verified pieces into a fixed
+            RAM window and streams them to Google Drive with resumable uploads.
             You get the original files in Drive, even when they are larger than
             your server&apos;s free disk.
           </p>

@@ -25,9 +25,9 @@
 </p>
 
 Torrent Drive downloads torrents straight into Google Drive. Each transfer
-fetches one verified piece at a time into a fixed RAM window and streams it with
-resumable uploads. Up to three transfers run at once. Your server needs RAM for
-one piece per transfer, not disk for the files.
+fetches verified pieces into a fixed RAM window and streams them with resumable
+uploads. Up to three transfers run at once. Your server needs 64 MiB of RAM for
+the window of each transfer, not disk for the files.
 
 ## Features
 

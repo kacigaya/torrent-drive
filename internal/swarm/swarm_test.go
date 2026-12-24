@@ -7,6 +7,7 @@ import (
 	"errors"
 	"expvar"
 	"fmt"
+	mathrand "math/rand/v2"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -43,7 +44,10 @@ func TestRAMWindowAndVerificationGate(t *testing.T) {
 	if err := s.copyVerified(0, out, 0); err != nil || !bytes.Equal(out, data) {
 		t.Fatal("verified read failed", err)
 	}
-	s.release()
+	if _, err := p.WriteAt([]byte("x"), 0); !errors.Is(err, errRetiredPiece) {
+		t.Fatal("verified piece accepted new data", err)
+	}
+	s.release(0, false)
 	if p.Completion().Complete {
 		t.Fatal("released piece remained complete")
 	}
@@ -51,6 +55,7 @@ func TestRAMWindowAndVerificationGate(t *testing.T) {
 		if err := s.begin(i, 32768); err != nil {
 			t.Fatal(err)
 		}
+		s.release(i, false)
 	}
 	if s.peak != 32768 {
 		t.Fatalf("memory grew with torrent size: %d", s.peak)
@@ -82,6 +87,7 @@ func TestRealTorrentPeerToBoundedRAM(t *testing.T) {
 	defer download.Drop()
 	download.AddClientPeer(seed)
 	source := NewPieceSource(download, ram)
+	source.windowBytes = 256 << 10
 	download.AllowDataDownload()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -96,7 +102,7 @@ func TestRealTorrentPeerToBoundedRAM(t *testing.T) {
 		}
 		off += n
 	}
-	if ram.peak > 64<<10 {
+	if ram.peak > 256<<10 {
 		t.Fatalf("RAM window grew to %d", ram.peak)
 	}
 }
@@ -217,7 +223,7 @@ func Test200GiBMetadataFitsWithoutPayloadAllocation(t *testing.T) {
 	if _, err := s.OpenTorrent(context.Background(), &info, metainfo.Hash{}); err != nil {
 		t.Fatal(err)
 	}
-	if cap(s.data) != 0 {
+	if len(s.slots)+len(s.free) != 0 {
 		t.Fatal("opening a large torrent allocated payload storage")
 	}
 	if err := s.begin(0, int(info.PieceLength)); err != nil {
@@ -255,7 +261,7 @@ func TestLateRetiredBlocksAreDroppedWithoutFailingActivePiece(t *testing.T) {
 	s := NewStore()
 	s.begin(0, 16384)
 	old := &piece{s, 0}
-	s.release()
+	s.release(0, false)
 	s.begin(1, 16384)
 	p := &PieceSource{store: s, writeErrors: make(chan error, 1)}
 	if _, err := old.WriteAt([]byte("late block"), 0); !errors.Is(err, errRetiredPiece) {
@@ -266,7 +272,7 @@ func TestLateRetiredBlocksAreDroppedWithoutFailingActivePiece(t *testing.T) {
 	if len(p.writeErrors) != 0 {
 		t.Fatal("late cancelled block failed the active piece")
 	}
-	if !bytes.Equal(s.data, make([]byte, len(s.data))) {
+	if !bytes.Equal(s.slots[1].data, make([]byte, 16384)) {
 		t.Fatal("late block changed the active piece")
 	}
 	future := &piece{s, 2}
@@ -277,6 +283,71 @@ func TestLateRetiredBlocksAreDroppedWithoutFailingActivePiece(t *testing.T) {
 	p.onWriteError(err)
 	if len(p.writeErrors) != 1 {
 		t.Fatal("unexpected future write did not fail safely")
+	}
+}
+
+func TestPartialPieceStaysWhenWindowMovesBack(t *testing.T) {
+	s := NewStore()
+	for i := range 3 {
+		if err := s.begin(i, 16384); err != nil {
+			t.Fatal(err)
+		}
+	}
+	(&piece{s, 1}).WriteAt([]byte("verified"), 0)
+	(&piece{s, 1}).MarkComplete()
+	(&piece{s, 2}).WriteAt([]byte("partial"), 0)
+	if !s.release(0, true) || !s.release(1, true) {
+		t.Fatal("kept a piece without unverified blocks")
+	}
+	if s.release(2, true) {
+		t.Fatal("dropped blocks that the library still counts")
+	}
+	if _, err := (&piece{s, 2}).WriteAt([]byte("rest"), 7); err != nil {
+		t.Fatal("kept piece rejected its next block", err)
+	}
+	if !s.release(2, false) || len(s.slots) != 0 {
+		t.Fatal("piece behind the reader stayed in RAM")
+	}
+}
+
+func TestWindowRewindsWithSinglePeerWithoutFailedHashes(t *testing.T) {
+	data := make([]byte, 24<<20)
+	mathrand.NewChaCha8([32]byte{2}).Read(data)
+	mi := testkit.Metainfo(data, 1<<20)
+	ram := NewStore()
+	config := NewClientConfig(ram)
+	config.DisableTrackers = true
+	config.DownloadRateLimiter = rate.NewLimiter(24<<20, 64<<10)
+	c, err := torrent.NewClient(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	spec, _ := torrent.TorrentSpecFromMetaInfoErr(mi)
+	spec.DisallowDataDownload = true
+	download, err := Add(t.Context(), c, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	download.AddClientPeer(testkit.StartSeeder(t, data, mi))
+	source := NewPieceSource(download, ram)
+	source.windowBytes = 6 << 20
+	download.AllowDataDownload()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	failed := expvar.Get("pieceHashedNotCorrect").(*expvar.Int)
+	before := failed.Value()
+	buffer := make([]byte, 2<<20)
+	for _, off := range []int{0, 2, 1, 3, 5, 4, 3, 6, 8, 7, 9, 11, 10, 12, 20, 19, 21, 22, 21} {
+		if err = source.ReadAt(ctx, buffer, int64(off)<<20); err != nil {
+			t.Fatal(off, err)
+		}
+		if !bytes.Equal(buffer, data[off<<20:off<<20+len(buffer)]) {
+			t.Fatal("rewind corrupted payload", off)
+		}
+	}
+	if got := failed.Value() - before; got != 0 {
+		t.Fatalf("%d pieces failed their hash after a rewind", got)
 	}
 }
 
@@ -303,6 +374,7 @@ func TestMultiplePeersAcrossEvictedPieces(t *testing.T) {
 		download.AddClientPeer(testkit.StartSeeder(t, data, mi))
 	}
 	source := NewPieceSource(download, ram)
+	source.windowBytes = 4 << 20
 	download.AllowDataDownload()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -317,8 +389,8 @@ func TestMultiplePeersAcrossEvictedPieces(t *testing.T) {
 		}
 		off += n
 	}
-	if ram.peak != 1<<20 {
-		t.Fatal("swarm exceeded one piece window")
+	if ram.peak != 4<<20 {
+		t.Fatal("swarm did not use exactly its window", ram.peak)
 	}
 	for _, off := range []int{4 << 20, 0, 8 << 20} {
 		if err = source.ReadAt(ctx, buffer, int64(off)); err != nil {
@@ -390,7 +462,7 @@ func TestPeerUploadsAcrossEvictedPieces(t *testing.T) {
 				off += n
 				time.Sleep(10 * time.Millisecond)
 			}
-			if ram.peak > 256<<10 {
+			if ram.peak > int(source.windowBytes) {
 				t.Fatalf("RAM window grew to %d", ram.peak)
 			}
 			ours, isolatedStats, reciprocalStats := download.Stats(), isolated.Stats(), reciprocal.Stats()

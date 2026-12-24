@@ -63,7 +63,7 @@ func (p seedPiece) Completion() storage.Completion {
 }
 
 // StartSeeder seeds data on a loopback-only client. Add it with AddClientPeer.
-func StartSeeder(t *testing.T, data []byte, mi *metainfo.MetaInfo) *torrent.Client {
+func StartSeeder(t testing.TB, data []byte, mi *metainfo.MetaInfo) *torrent.Client {
 	t.Helper()
 	config := torrent.NewDefaultClientConfig()
 	config.DefaultStorage = seedStore{data}

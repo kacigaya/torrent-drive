@@ -8,7 +8,7 @@ description: How Torrent Drive streams verified torrent pieces through a RAM win
 ## Transfer
 
 1. The Go worker asks [anacrolix/torrent](https://github.com/anacrolix/torrent)
-   for one piece at a time.
+   for a window of pieces, from the piece that it uploads next.
 2. The library checks the piece hash. Only then can the worker read the bytes.
 3. The worker copies verified bytes into an 8 MiB upload buffer.
 4. It sends the buffer with Google's
@@ -16,8 +16,10 @@ description: How Torrent Drive streams verified torrent pieces through a RAM win
 5. It saves the acknowledged offset and a hash checkpoint as private metadata.
 
 Up to three transfers run at the same time. Each one has its own torrent client
-and RAM store, which holds one piece. When the next piece starts, the previous one is
-released. No storage path exists for torrent payload.
+and RAM store, which holds up to 64 MiB of pieces, or one piece if the pieces are
+64 MiB. Peers fill the window while Drive receives data. When the worker moves to
+the next piece, it releases the previous one. No storage path exists for torrent
+payload.
 
 ## Verification
 

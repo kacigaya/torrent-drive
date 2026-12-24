@@ -164,6 +164,9 @@ func TestControlledRefreshStopsAndResumesFromDriveCheckpoint(t *testing.T) {
 	original := swarm.MaxPeerDataPerClient
 	swarm.MaxPeerDataPerClient = 12 << 20
 	defer func() { swarm.MaxPeerDataPerClient = original }()
+	window := swarm.WindowBytes
+	swarm.WindowBytes = 1 << 20
+	defer func() { swarm.WindowBytes = window }()
 	runtime.GC()
 	data := bytes.Repeat([]byte("x"), 20<<20)
 	mi := testkit.Metainfo(data, 1<<20)
