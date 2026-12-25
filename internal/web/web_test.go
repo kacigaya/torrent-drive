@@ -77,7 +77,7 @@ func TestDashboardProxyLimitsRoutesAndStripsBrowserHeaders(t *testing.T) {
 	if response.Code != 201 || !strings.Contains(response.Body.String(), "private-source") {
 		t.Fatal("submission did not reach worker", response.Code)
 	}
-	for _, path := range []string{"/api/drive/connect", "/api/drive/finish", "/api/settings?secret=value", "/api/import-qbittorrent", "/api/jobs/../folders", "/api/jobs?secret=value", "/api/folders?parent=root&unexpected=value", "/api/folders?parent=root&parent=other", "/api/jobs/invalid/pause", "/api/jobs/" + strings.Repeat("a", 32) + "/delete"} {
+	for _, path := range []string{"/api/drive/connect", "/api/drive/finish", "/api/settings?secret=value", "/api/import-qbittorrent", "/api/jobs/../folders", "/api/jobs?secret=value", "/api/folders?parent=root&unexpected=value", "/api/folders?parent=root&parent=other", "/api/jobs/invalid/pause", "/api/jobs/invalid/files", "/api/jobs/" + strings.Repeat("a", 32) + "/files?secret=value", "/api/jobs/" + strings.Repeat("a", 32) + "/delete"} {
 		if r := webRequest(t, handler, "GET", path, nil, ""); r.Code != 404 {
 			t.Fatalf("unlisted route %s returned %d", path, r.Code)
 		}
@@ -95,8 +95,12 @@ func TestDashboardForwardsSettingsRoutes(t *testing.T) {
 	if r := webRequest(t, handler, "GET", "/api/settings", nil, ""); r.Body.String() != "GET /settings" {
 		t.Fatal("settings not readable", r.Code)
 	}
+	job := "/jobs/" + strings.Repeat("a", 32)
+	if r := webRequest(t, handler, "GET", "/api"+job+"/files", nil, ""); r.Body.String() != "GET "+job+"/files" {
+		t.Fatal("file list not readable", r.Code)
+	}
 	headers := map[string]string{"Origin": DefaultOrigin, "Content-Type": "application/json", "X-Torrent-Drive": "1"}
-	for _, path := range []string{"/settings", "/drive/connect", "/drive/finish"} {
+	for _, path := range []string{"/settings", "/drive/connect", "/drive/finish", job + "/files", job + "/up", job + "/down"} {
 		if r := webRequest(t, handler, "POST", "/api"+path, headers, "{}"); r.Body.String() != "POST "+path {
 			t.Fatal("settings route not forwarded", path, r.Code)
 		}

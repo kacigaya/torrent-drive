@@ -189,11 +189,11 @@ func TestQbitTorrentStateAndPath(t *testing.T) {
 			t.Fatal(status, got.State, got.Progress)
 		}
 	}
-	j := &jobs.Job{Status: jobs.Complete, Category: "sonarr", Name: "Show", Updated: now.Add(-qbitMountDelay + time.Second), Files: []drive.Transfer{{Path: "Show/S01/one.mkv", Size: 4, Uploaded: 4}, {Path: "Show/two.mkv", Size: 4, Uploaded: 2}}}
+	j := &jobs.Job{Status: jobs.Complete, Category: "sonarr", Name: "Show", Finished: now.Add(-qbitMountDelay + time.Second), Files: []drive.Transfer{{Path: "Show/S01/one.mkv", Size: 4, Uploaded: 4}, {Path: "Show/two.mkv", Size: 4, Uploaded: 2}}}
 	if got := c.torrent(j, now); got.State != "moving" || got.Progress != 0.75 || got.Size != 8 {
 		t.Fatalf("completion reported before the mount refresh: %+v", got)
 	}
-	j.Updated = now.Add(-qbitMountDelay)
+	j.Finished = now.Add(-qbitMountDelay)
 	if got := c.torrent(j, now); got.State != "stoppedUP" || got.ContentPath != "/data/Downloads/sonarr/Show" || got.SavePath != "/data/Downloads/sonarr" || got.RatioLimit != 0 || got.Ratio != 0 {
 		t.Fatalf("wrong finished torrent: %+v", got)
 	}

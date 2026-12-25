@@ -27,6 +27,7 @@ type Transfer struct {
 	Name       string `json:"name"`
 	Start      int64  `json:"start"`
 	Size       int64  `json:"size"`
+	Skip       bool   `json:"skip,omitempty"`
 	ID         string `json:"id"`
 	Parent     string `json:"parent"`
 	Session    string `json:"session,omitempty"`

@@ -101,6 +101,7 @@ function SettingsPanel({ settings, update, close }: { settings: Settings; update
   const [transfers, setTransfers] = useState(settings.transfers);
   const [download, setDownload] = useState(String(settings.download_rate));
   const [upload, setUpload] = useState(String(settings.upload_rate));
+  const [ratio, setRatio] = useState(String(settings.seed_ratio));
   const [link, setLink] = useState(settings.qbittorrent_url);
   const [arr, setArr] = useState(settings.arr !== null);
   const [listen, setListen] = useState(settings.arr?.listen ?? "127.0.0.1:8090");
@@ -124,7 +125,7 @@ function SettingsPanel({ settings, update, close }: { settings: Settings; update
     setPending(true);
     try {
       update(await api("/settings", {
-        default_folder: folder, qbittorrent_url: link.trim(), upload_rate: Number(upload), download_rate: Number(download), transfers,
+        default_folder: folder, qbittorrent_url: link.trim(), upload_rate: Number(upload), download_rate: Number(download), transfers, seed_ratio: Number(ratio),
         arr: arr ? { listen: listen.trim(), username: username.trim(), password, categories: Object.fromEntries(categories.map(({ name, folder, path }) => [name.trim(), { folder, path: path.trim() }])) } : null,
       }));
       toastManager.add({ type: "success", title: "Settings saved" });
@@ -159,6 +160,11 @@ function SettingsPanel({ settings, update, close }: { settings: Settings; update
               <FieldLabel>Upload limit (KiB/s)</FieldLabel>
               <Input type="number" inputMode="numeric" required min={0} max={16384} step={1} value={upload} onChange={event => setUpload(event.target.value)} className="tabular-nums" />
               <FieldDescription>For all peers, up to 16384. 0 stops all seeding.</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel>Ratio limit</FieldLabel>
+              <Input type="number" inputMode="decimal" required min={0} max={100} step="any" value={ratio} onChange={event => setRatio(event.target.value)} className="tabular-nums" />
+              <FieldDescription>Seeding stops when the sent data reaches this many times the transfer size. 0 means no limit.</FieldDescription>
             </Field>
           </div>
         </section>

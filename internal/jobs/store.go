@@ -1,11 +1,12 @@
 package jobs
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -92,7 +93,7 @@ func (s Store) Remove(id string) error {
 	return nil
 }
 
-// List returns all jobs, oldest first. Any invalid manifest is an error,
+// List returns all jobs in queue order. Any invalid manifest is an error,
 // so the worker stops instead of skipping a job.
 func (s Store) List() ([]*Job, error) {
 	entries, err := os.ReadDir(s.Dir)
@@ -114,7 +115,9 @@ func (s Store) List() ([]*Job, error) {
 		}
 		list = append(list, &j)
 	}
-	sort.Slice(list, func(a, b int) bool { return list[a].Created.Before(list[b].Created) })
+	slices.SortFunc(list, func(a, b *Job) int {
+		return cmp.Or(cmp.Compare(a.Position, b.Position), a.Created.Compare(b.Created))
+	})
 	return list, nil
 }
 

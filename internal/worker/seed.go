@@ -21,6 +21,8 @@ const (
 	maxSeeding  = 4
 	seedBlock   = 1 << 20
 	cacheBlocks = 16
+
+	seedCheckDelay = 10 * time.Second
 )
 
 type seeds struct {
@@ -28,11 +30,12 @@ type seeds struct {
 	mu       sync.Mutex
 	client   *torrent.Client
 	torrents map[string]*torrent.Torrent
+	counted  map[string]int64
 	cache    blockCache
 }
 
 func newSeeds(d *drive.Client) *seeds {
-	return &seeds{drive: d, torrents: map[string]*torrent.Torrent{}, cache: blockCache{data: map[blockKey][]byte{}, loading: map[blockKey]*blockLoad{}, reads: rate.NewLimiter(rate.Inf, 4)}}
+	return &seeds{drive: d, torrents: map[string]*torrent.Torrent{}, counted: map[string]int64{}, cache: blockCache{data: map[blockKey][]byte{}, loading: map[blockKey]*blockLoad{}, reads: rate.NewLimiter(rate.Inf, 4)}}
 }
 func (s *seeds) start(ctx context.Context, j *jobs.Job, metadata []byte, limiter *rate.Limiter) error {
 	s.mu.Lock()
@@ -46,6 +49,9 @@ func (s *seeds) start(ctx context.Context, j *jobs.Job, metadata []byte, limiter
 		return errors.New("4 transfers are already seeding; stop one first")
 	}
 	for _, f := range j.Files {
+		if f.Skip {
+			continue
+		}
 		file, exists, err := s.drive.Get(ctx, f.ID)
 		if err != nil {
 			return err
@@ -100,17 +106,26 @@ func (s *seeds) stop(id string) {
 	if t := s.torrents[id]; t != nil {
 		t.Drop()
 		delete(s.torrents, id)
+		delete(s.counted, id)
 	}
 }
 func (s *seeds) status(id string) (bool, int64) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	t := s.torrents[id]
-	s.mu.Unlock()
 	if t == nil {
 		return false, 0
 	}
 	stats := t.Stats()
-	return true, stats.BytesWrittenData.Int64()
+	return true, stats.BytesWrittenData.Int64() - s.counted[id]
+}
+
+func (s *seeds) take(id string) int64 {
+	_, sent := s.status(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.counted[id] += sent
+	return sent
 }
 
 func (s *seeds) close() {
@@ -121,6 +136,7 @@ func (s *seeds) close() {
 		s.client = nil
 	}
 	clear(s.torrents)
+	clear(s.counted)
 }
 func (s *seeds) read(files []drive.Transfer, b []byte, off int64) error {
 	clear(b)
@@ -148,9 +164,20 @@ type driveTorrent struct {
 	files []drive.Transfer
 }
 
-func (d driveTorrent) OpenTorrent(context.Context, *metainfo.Info, metainfo.Hash) (storage.TorrentImpl, error) {
+func (d driveTorrent) OpenTorrent(_ context.Context, info *metainfo.Info, _ metainfo.Hash) (storage.TorrentImpl, error) {
+	missing := make([]bool, info.NumPieces())
+	for _, f := range d.files {
+		if f.Skip && f.Size > 0 {
+			first, end := swarm.PieceRange(info, f.Start, f.Size)
+			for i := first; i < end; i++ {
+				missing[i] = true
+			}
+		}
+	}
 	return storage.TorrentImpl{
-		Piece: func(p metainfo.Piece) storage.PieceImpl { return drivePiece{d, p.Offset(), p.Length()} },
+		Piece: func(p metainfo.Piece) storage.PieceImpl {
+			return drivePiece{d, p.Offset(), p.Length(), !missing[p.Index()]}
+		},
 		Close: func() error { return nil },
 	}, nil
 }
@@ -159,6 +186,7 @@ type drivePiece struct {
 	d      driveTorrent
 	offset int64
 	length int64
+	stored bool
 }
 
 func (p drivePiece) ReadAt(b []byte, off int64) (int, error) {
@@ -178,8 +206,8 @@ func (p drivePiece) ReadAt(b []byte, off int64) (int, error) {
 func (drivePiece) WriteAt([]byte, int64) (int, error) { return 0, errors.New("seeding is read-only") }
 func (drivePiece) MarkComplete() error                { return nil }
 func (drivePiece) MarkNotComplete() error             { return nil }
-func (drivePiece) Completion() storage.Completion {
-	return storage.Completion{Ok: true, Complete: true}
+func (p drivePiece) Completion() storage.Completion {
+	return storage.Completion{Ok: true, Complete: p.stored}
 }
 
 type blockKey struct {

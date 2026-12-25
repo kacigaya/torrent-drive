@@ -24,6 +24,7 @@ import (
 const (
 	MaxRate         = 16 << 10
 	minDownloadRate = 256
+	maxSeedRatio    = 100
 	flowLifetime    = 10 * time.Minute
 	qbitRetryDelay  = 15 * time.Second
 )
@@ -34,6 +35,7 @@ type Settings struct {
 	UploadRate     int         `json:"upload_rate"`
 	DownloadRate   int         `json:"download_rate"`
 	Transfers      int         `json:"transfers"`
+	SeedRatio      float64     `json:"seed_ratio"`
 	Qbit           *QbitConfig `json:"arr"`
 }
 
@@ -63,6 +65,8 @@ func (c Settings) validate() error {
 		return errors.New("download limit must be 256 to 16384 KiB/s")
 	case c.Transfers < 1 || c.Transfers > maxTransfers:
 		return errors.New("simultaneous transfers must be 1 to 3")
+	case c.SeedRatio < 0 || c.SeedRatio > maxSeedRatio:
+		return errors.New("ratio limit must be 0 to 100")
 	case c.Qbit != nil:
 		return c.Qbit.validate()
 	}

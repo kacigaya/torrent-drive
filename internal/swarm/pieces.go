@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
 )
 
 // ErrRecycleClient asks the caller to restart the torrent client. Upload
@@ -36,6 +37,7 @@ type PieceSource struct {
 	store         *Store
 	current       int
 	window        map[int]bool
+	wanted        []bool
 	writeErrors   chan error
 	peerDataLimit int64
 	windowBytes   int64
@@ -45,6 +47,23 @@ func NewPieceSource(t *torrent.Torrent, s *Store) *PieceSource {
 	p := &PieceSource{t: t, store: s, current: -1, window: map[int]bool{}, writeErrors: make(chan error, 1), peerDataLimit: MaxPeerDataPerClient, windowBytes: WindowBytes}
 	t.SetOnWriteChunkError(p.onWriteError)
 	return p
+}
+
+func PieceRange(info *metainfo.Info, start, size int64) (first, end int) {
+	return int(start / info.PieceLength), int((start + size + info.PieceLength - 1) / info.PieceLength)
+}
+
+func (p *PieceSource) Want(start, size int64) {
+	if p.wanted == nil {
+		p.wanted = make([]bool, p.t.NumPieces())
+	}
+	if size == 0 {
+		return
+	}
+	first, end := PieceRange(p.t.Info(), start, size)
+	for i := first; i < end; i++ {
+		p.wanted[i] = true
+	}
 }
 
 func (p *PieceSource) checkBudget() error {
@@ -96,6 +115,9 @@ func (p *PieceSource) slide(index int) error {
 		delete(p.window, i)
 	}
 	for i := index; i < end; i++ {
+		if p.wanted != nil && !p.wanted[i] {
+			continue
+		}
 		priority := torrent.PiecePriorityReadahead
 		if i == index {
 			priority = torrent.PiecePriorityNow
