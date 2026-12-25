@@ -376,6 +376,9 @@ func (s *Service) countSeeding() {
 			j.Seeding = false
 		}
 		if (reached || sent > 0) && s.store.Save(j) != nil {
+			s.seeds.mu.Lock()
+			s.seeds.counted[j.ID] -= sent
+			s.seeds.mu.Unlock()
 			log.Printf("job %s: cannot save the seeded bytes", j.ID)
 		}
 	}
