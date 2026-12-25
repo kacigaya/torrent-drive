@@ -5,12 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -33,7 +33,62 @@ func desktopClient(data []byte) (*oauth2.Config, error) {
 	if document.Installed.ClientID == "" || document.Installed.ClientSecret == "" {
 		return nil, errors.New("invalid Desktop OAuth client JSON")
 	}
-	return &oauth2.Config{ClientID: document.Installed.ClientID, ClientSecret: document.Installed.ClientSecret, Endpoint: endpoints.Google, Scopes: []string{"https://www.googleapis.com/auth/drive"}}, nil
+	return desktopConfig(document.Installed.ClientID, document.Installed.ClientSecret), nil
+}
+
+func desktopConfig(id, secret string) *oauth2.Config {
+	return &oauth2.Config{ClientID: id, ClientSecret: secret, Endpoint: endpoints.Google, Scopes: []string{"https://www.googleapis.com/auth/drive"}}
+}
+
+const (
+	callbackHost = "127.0.0.1:53682"
+	maxCode      = 8192
+)
+
+type Flow struct {
+	config          *oauth2.Config
+	state, verifier string
+}
+
+func newFlow(config *oauth2.Config) *Flow {
+	config.RedirectURL = "http://" + callbackHost + "/callback"
+	return &Flow{config, rand.Text(), oauth2.GenerateVerifier()}
+}
+
+func Start(client []byte) (*Flow, error) {
+	config, err := desktopClient(client)
+	if err != nil {
+		return nil, err
+	}
+	return newFlow(config), nil
+}
+
+func Restart(c drive.Credential) *Flow {
+	return newFlow(desktopConfig(c.ClientID, c.ClientSecret))
+}
+
+func (f *Flow) URL() string {
+	return f.config.AuthCodeURL(f.state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"), oauth2.S256ChallengeOption(f.verifier))
+}
+
+func (f *Flow) Code(address string) (string, error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "http" || u.Host != callbackHost || u.Path != "/callback" || subtle.ConstantTimeCompare([]byte(u.Query().Get("state")), []byte(f.state)) != 1 {
+		return "", errors.New("paste the full address of the page that opened after this sign-in; it starts with http://" + callbackHost + "/callback")
+	}
+	code := u.Query().Get("code")
+	if code == "" || len(code) > maxCode {
+		return "", errors.New("Google did not provide an authorization code; sign in again")
+	}
+	return code, nil
+}
+
+func (f *Flow) Exchange(ctx context.Context, code string) (drive.Credential, error) {
+	token, err := f.config.Exchange(ctx, code, oauth2.VerifierOption(f.verifier))
+	if err != nil || token.RefreshToken == "" {
+		return drive.Credential{}, errors.New("Google authorization failed or returned no refresh token; repeat setup and grant offline access")
+	}
+	return drive.Credential{ClientID: f.config.ClientID, ClientSecret: f.config.ClientSecret, Token: *token}, nil
 }
 
 // Authorize prints a Google consent URL, waits for the loopback callback,
@@ -49,7 +104,7 @@ func Authorize(parent context.Context, clientPath, output, address string) error
 	if err != nil {
 		return errors.New("cannot read OAuth client JSON")
 	}
-	config, err := desktopClient(data)
+	flow, err := Start(data)
 	if err != nil {
 		return err
 	}
@@ -62,20 +117,14 @@ func Authorize(parent context.Context, clientPath, output, address string) error
 		return errors.New("cannot bind OAuth callback port 53682")
 	}
 	defer listener.Close()
-	config.RedirectURL = "http://127.0.0.1:53682/callback"
-	stateBytes := make([]byte, 32)
-	if _, err = rand.Read(stateBytes); err != nil {
-		return err
-	}
-	state, verifier := hex.EncodeToString(stateBytes), oauth2.GenerateVerifier()
 	codes := make(chan string, 1)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /callback", authorizationCallback(state, codes))
+	mux.HandleFunc("GET /callback", authorizationCallback(flow.state, codes))
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
 	defer server.Close()
 	go server.Serve(listener)
 	fmt.Println("Open this URL in your local browser. Keep this terminal running:")
-	fmt.Println(config.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"), oauth2.S256ChallengeOption(verifier)))
+	fmt.Println(flow.URL())
 	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	defer cancel()
 	var code string
@@ -84,11 +133,11 @@ func Authorize(parent context.Context, clientPath, output, address string) error
 	case <-ctx.Done():
 		return errors.New("OAuth setup cancelled or timed out")
 	}
-	token, err := config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
-	if err != nil || token.RefreshToken == "" {
-		return errors.New("Google authorization failed or returned no refresh token; repeat setup and grant offline access")
+	credential, err := flow.Exchange(ctx, code)
+	if err != nil {
+		return err
 	}
-	encoded, err := json.Marshal(drive.Credential{ClientID: config.ClientID, ClientSecret: config.ClientSecret, Token: *token})
+	encoded, err := json.Marshal(credential)
 	if err != nil {
 		return err
 	}
@@ -115,12 +164,12 @@ func authorizationCallback(state string, codes chan<- string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-		if r.Host != "127.0.0.1:53682" || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("state")), []byte(state)) != 1 {
+		if r.Host != callbackHost || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("state")), []byte(state)) != 1 {
 			http.Error(w, "Invalid OAuth callback.", http.StatusForbidden)
 			return
 		}
 		code := r.URL.Query().Get("code")
-		if code == "" || len(code) > 8192 {
+		if code == "" || len(code) > maxCode {
 			http.Error(w, "Google did not provide an authorization code. Restart setup to try again.", http.StatusBadRequest)
 			return
 		}

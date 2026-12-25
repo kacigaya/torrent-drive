@@ -30,6 +30,10 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /jobs/{id}/seed", s.seedJob)
 	mux.HandleFunc("POST /jobs/{id}/unseed", s.unseedJob)
 	mux.HandleFunc("GET /folders", s.listFolders)
+	mux.HandleFunc("GET /settings", s.showSettings)
+	mux.HandleFunc("POST /settings", s.saveSettings)
+	mux.HandleFunc("POST /drive/connect", s.connectDrive)
+	mux.HandleFunc("POST /drive/finish", s.finishDrive)
 	mux.HandleFunc("POST /import-qbittorrent", s.importQbit)
 	return mux
 }
@@ -157,23 +161,14 @@ func (s *Service) seedJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) unseedJob(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	s.seedMu.Lock()
-	defer s.seedMu.Unlock()
-	s.seeds.stop(id)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	j, err := s.store.Find(id)
-	if err != nil || j == nil {
-		http.Error(w, "job not found", 404)
-		return
+	switch err := s.stopSeeding(r.PathValue("id")); {
+	case errors.Is(err, errJobNotFound):
+		http.Error(w, err.Error(), 404)
+	case err != nil:
+		http.Error(w, err.Error(), 500)
+	default:
+		w.WriteHeader(204)
 	}
-	j.Seeding = false
-	if s.store.Save(j) != nil {
-		http.Error(w, "cannot save job metadata", 500)
-		return
-	}
-	w.WriteHeader(204)
 }
 
 func (s *Service) listFolders(w http.ResponseWriter, r *http.Request) {

@@ -33,6 +33,7 @@ the window of each transfer, not disk for the files.
 
 - Submit magnet links and `.torrent` files from a web dashboard or the CLI.
 - Get the original files and folder tree in Google Drive.
+- Change settings and connect Google Drive from the dashboard.
 - Verify torrent pieces before upload and Drive checksums after upload.
 - Resume interrupted uploads from saved checkpoints.
 - Work as a download client for Radarr and Sonarr, through a

@@ -77,9 +77,31 @@ func TestDashboardProxyLimitsRoutesAndStripsBrowserHeaders(t *testing.T) {
 	if response.Code != 201 || !strings.Contains(response.Body.String(), "private-source") {
 		t.Fatal("submission did not reach worker", response.Code)
 	}
-	for _, path := range []string{"/api/import-qbittorrent", "/api/jobs/../folders", "/api/jobs?secret=value", "/api/folders?parent=root&unexpected=value", "/api/folders?parent=root&parent=other", "/api/jobs/invalid/pause", "/api/jobs/" + strings.Repeat("a", 32) + "/delete"} {
+	for _, path := range []string{"/api/drive/connect", "/api/drive/finish", "/api/settings?secret=value", "/api/import-qbittorrent", "/api/jobs/../folders", "/api/jobs?secret=value", "/api/folders?parent=root&unexpected=value", "/api/folders?parent=root&parent=other", "/api/jobs/invalid/pause", "/api/jobs/" + strings.Repeat("a", 32) + "/delete"} {
 		if r := webRequest(t, handler, "GET", path, nil, ""); r.Code != 404 {
 			t.Fatalf("unlisted route %s returned %d", path, r.Code)
+		}
+	}
+}
+
+func TestDashboardForwardsSettingsRoutes(t *testing.T) {
+	socket := dashboardBackend(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, r.Method+" "+r.URL.Path)
+	}))
+	handler, err := Handler(Config{Origin: DefaultOrigin, WorkerSocket: socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := webRequest(t, handler, "GET", "/api/settings", nil, ""); r.Body.String() != "GET /settings" {
+		t.Fatal("settings not readable", r.Code)
+	}
+	headers := map[string]string{"Origin": DefaultOrigin, "Content-Type": "application/json", "X-Torrent-Drive": "1"}
+	for _, path := range []string{"/settings", "/drive/connect", "/drive/finish"} {
+		if r := webRequest(t, handler, "POST", "/api"+path, headers, "{}"); r.Body.String() != "POST "+path {
+			t.Fatal("settings route not forwarded", path, r.Code)
+		}
+		if r := webRequest(t, handler, "POST", "/api"+path, nil, "{}"); r.Code != 403 {
+			t.Fatal("cross-site settings write accepted", path, r.Code)
 		}
 	}
 }

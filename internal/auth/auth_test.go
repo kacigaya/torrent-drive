@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,5 +55,31 @@ func TestAuthorizeNeverOverwritesExistingCredentials(t *testing.T) {
 	data, _ := os.ReadFile(path)
 	if string(data) != "existing" {
 		t.Fatal("credentials overwritten")
+	}
+}
+
+func TestFlowReadsCodeOnlyFromItsOwnCallbackAddress(t *testing.T) {
+	flow, err := Start([]byte(`{"installed":{"client_id":"test-client","client_secret":"test-secret"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	consent, err := url.Parse(flow.URL())
+	if err != nil || consent.Host != "accounts.google.com" || consent.Query().Get("code_challenge_method") != "S256" || consent.Query().Get("access_type") != "offline" {
+		t.Fatal("unsafe consent URL", err)
+	}
+	state := consent.Query().Get("state")
+	for _, address := range []string{
+		"", "test-code",
+		"http://attacker.example/callback?code=test-code&state=" + state,
+		"https://127.0.0.1:53682/callback?code=test-code&state=" + state,
+		"http://127.0.0.1:53682/callback?code=test-code&state=wrong",
+		"http://127.0.0.1:53682/callback?error=access_denied&state=" + state,
+	} {
+		if _, err := flow.Code(address); err == nil {
+			t.Fatal("invalid address accepted", address)
+		}
+	}
+	if code, err := flow.Code("http://127.0.0.1:53682/callback?state=" + state + "&code=test-code&scope=drive"); err != nil || code != "test-code" {
+		t.Fatal("valid address rejected", err)
 	}
 }

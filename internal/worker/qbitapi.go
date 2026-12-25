@@ -53,21 +53,25 @@ func LoadQbitConfig(name string) (*QbitConfig, error) {
 	if decoder.Decode(&c) != nil {
 		return nil, errors.New("invalid qBittorrent API config JSON")
 	}
+	return &c, c.validate()
+}
+
+func (c *QbitConfig) validate() error {
 	if host, port, err := net.SplitHostPort(c.Listen); err != nil || net.ParseIP(host) == nil || port == "" {
-		return nil, errors.New("qBittorrent API listen must be an IP address and port")
+		return errors.New("qBittorrent API listen must be an IP address and port")
 	}
 	if c.Username == "" || len(c.Password) < qbitMinPassword {
-		return nil, errors.New("qBittorrent API needs a username and a password of at least 16 characters")
+		return errors.New("qBittorrent API needs a username and a password of at least 16 characters")
 	}
 	if len(c.Categories) == 0 {
-		return nil, errors.New("qBittorrent API needs at least one category")
+		return errors.New("qBittorrent API needs at least one category")
 	}
 	for name, category := range c.Categories {
-		if name == "" || !drive.ValidID(category.Folder) || category.Folder == "root" || !path.IsAbs(category.Path) || path.Clean(category.Path) != category.Path || category.Path == "/" {
-			return nil, errors.New("each qBittorrent API category needs a name, a Drive folder ID, and a clean absolute path")
+		if name == "" || !ValidFolder(category.Folder) || !path.IsAbs(category.Path) || path.Clean(category.Path) != category.Path || category.Path == "/" {
+			return errors.New("each qBittorrent API category needs a name, a Drive folder ID, and a clean absolute path")
 		}
 	}
-	return &c, nil
+	return nil
 }
 
 type qbitTorrent struct {
@@ -131,7 +135,7 @@ func (c *QbitConfig) torrent(j *jobs.Job, now time.Time) qbitTorrent {
 	return t
 }
 
-func (s *Service) qbitJobs() ([]*jobs.Job, error) {
+func (s qbitAPI) qbitJobs() ([]*jobs.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list, err := s.store.List()
@@ -140,14 +144,14 @@ func (s *Service) qbitJobs() ([]*jobs.Job, error) {
 	}
 	var found []*jobs.Job
 	for _, j := range list {
-		if _, ok := s.Qbit.Categories[j.Category]; ok {
+		if _, ok := s.config.Categories[j.Category]; ok {
 			found = append(found, j)
 		}
 	}
 	return found, nil
 }
 
-func (s *Service) qbitJob(w http.ResponseWriter, hash string) *jobs.Job {
+func (s qbitAPI) qbitJob(w http.ResponseWriter, hash string) *jobs.Job {
 	list, err := s.qbitJobs()
 	if err != nil {
 		http.Error(w, "cannot read job metadata", 500)
@@ -162,7 +166,13 @@ func (s *Service) qbitJob(w http.ResponseWriter, hash string) *jobs.Job {
 	return nil
 }
 
-func (s *Service) QbitHandler() http.Handler {
+type qbitAPI struct {
+	*Service
+	config *QbitConfig
+}
+
+func (service *Service) QbitHandler(config *QbitConfig) http.Handler {
+	s := qbitAPI{service, config}
 	session := rand.Text()
 	mux := http.NewServeMux()
 	text := func(body string) http.HandlerFunc {
@@ -182,8 +192,8 @@ func (s *Service) QbitHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v2/auth/login" {
 			r.Body = http.MaxBytesReader(w, r.Body, 4096)
-			user := subtle.ConstantTimeCompare([]byte(r.PostFormValue("username")), []byte(s.Qbit.Username))
-			password := subtle.ConstantTimeCompare([]byte(r.PostFormValue("password")), []byte(s.Qbit.Password))
+			user := subtle.ConstantTimeCompare([]byte(r.PostFormValue("username")), []byte(s.config.Username))
+			password := subtle.ConstantTimeCompare([]byte(r.PostFormValue("password")), []byte(s.config.Password))
 			if user&password != 1 {
 				io.WriteString(w, "Fails.")
 				return
@@ -201,15 +211,15 @@ func (s *Service) QbitHandler() http.Handler {
 	})
 }
 
-func (s *Service) qbitCategories(w http.ResponseWriter, _ *http.Request) {
+func (s qbitAPI) qbitCategories(w http.ResponseWriter, _ *http.Request) {
 	categories := map[string]map[string]string{}
-	for name, category := range s.Qbit.Categories {
+	for name, category := range s.config.Categories {
 		categories[name] = map[string]string{"name": name, "savePath": category.Path}
 	}
 	writeJSON(w, 200, categories)
 }
 
-func (s *Service) qbitInfo(w http.ResponseWriter, r *http.Request) {
+func (s qbitAPI) qbitInfo(w http.ResponseWriter, r *http.Request) {
 	list, err := s.qbitJobs()
 	if err != nil {
 		http.Error(w, "cannot read job metadata", 500)
@@ -219,19 +229,19 @@ func (s *Service) qbitInfo(w http.ResponseWriter, r *http.Request) {
 	torrents := []qbitTorrent{}
 	for _, j := range list {
 		if category == "" || j.Category == category {
-			torrents = append(torrents, s.Qbit.torrent(j, now))
+			torrents = append(torrents, s.config.torrent(j, now))
 		}
 	}
 	writeJSON(w, 200, torrents)
 }
 
-func (s *Service) qbitProperties(w http.ResponseWriter, r *http.Request) {
+func (s qbitAPI) qbitProperties(w http.ResponseWriter, r *http.Request) {
 	if j := s.qbitJob(w, r.URL.Query().Get("hash")); j != nil {
-		writeJSON(w, 200, map[string]any{"hash": j.Hash, "save_path": s.Qbit.Categories[j.Category].Path, "seeding_time": 0})
+		writeJSON(w, 200, map[string]any{"hash": j.Hash, "save_path": s.config.Categories[j.Category].Path, "seeding_time": 0})
 	}
 }
 
-func (s *Service) qbitFiles(w http.ResponseWriter, r *http.Request) {
+func (s qbitAPI) qbitFiles(w http.ResponseWriter, r *http.Request) {
 	if j := s.qbitJob(w, r.URL.Query().Get("hash")); j != nil {
 		files := []qbitFile{}
 		for _, f := range j.Files {
@@ -241,14 +251,14 @@ func (s *Service) qbitFiles(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Service) qbitAdd(w http.ResponseWriter, r *http.Request) {
+func (s qbitAPI) qbitAdd(w http.ResponseWriter, r *http.Request) {
 	const limit = swarm.MaxMetadata + 1<<20
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseMultipartForm(limit); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 		http.Error(w, "invalid form or torrent too large", 400)
 		return
 	}
-	category, ok := s.Qbit.Categories[r.PostFormValue("category")]
+	category, ok := s.config.Categories[r.PostFormValue("category")]
 	if !ok {
 		http.Error(w, "unknown category", 409)
 		return
@@ -275,7 +285,7 @@ func (s *Service) qbitAdd(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Service) qbitDelete(w http.ResponseWriter, r *http.Request) {
+func (s qbitAPI) qbitDelete(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	j := s.qbitJob(w, r.PostFormValue("hashes"))
 	if j == nil {

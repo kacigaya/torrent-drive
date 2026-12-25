@@ -7,6 +7,33 @@ export function parseConfig(value: unknown): RuntimeConfig {
   return { default_folder: value.default_folder, qbittorrent_url: value.qbittorrent_url };
 }
 
+export type ArrApi = { listen: string; username: string; categories: Record<string, { folder: string; path: string }> };
+export type Settings = RuntimeConfig & {
+  upload_rate: number; download_rate: number; transfers: number; arr: ArrApi | null;
+  drive_connected: boolean; arr_listening: boolean;
+};
+
+function isArr(value: unknown): value is ArrApi {
+  return record(value) && typeof value.listen === "string" && typeof value.username === "string" && record(value.categories) &&
+    Object.values(value.categories).every(category => record(category) && typeof category.folder === "string" && typeof category.path === "string");
+}
+export function parseSettings(value: unknown, launch: RuntimeConfig | null): Settings {
+  if (!record(value) || !count(value.upload_rate) || !count(value.download_rate) || !count(value.transfers) ||
+    (value.arr !== null && !isArr(value.arr)) || typeof value.saved !== "boolean" ||
+    typeof value.drive_connected !== "boolean" || typeof value.arr_listening !== "boolean") {
+    throw new Error("The downloader returned invalid settings.");
+  }
+  return {
+    ...(value.saved || !launch ? parseConfig(value) : { default_folder: launch.default_folder, qbittorrent_url: launch.qbittorrent_url }),
+    upload_rate: value.upload_rate, download_rate: value.download_rate, transfers: value.transfers, arr: value.arr,
+    drive_connected: value.drive_connected, arr_listening: value.arr_listening,
+  };
+}
+export function parseSignIn(value: unknown): string {
+  if (!record(value) || typeof value.url !== "string" || !value.url.startsWith("https://accounts.google.com/")) throw new Error("The downloader returned an invalid sign-in link.");
+  return value.url;
+}
+
 export type ResultFile = { path: string; drive_id: string; size: number; sha256: string };
 export type Job = {
   id: string; name: string; status: string; folder: string;

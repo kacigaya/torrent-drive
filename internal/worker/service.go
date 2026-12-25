@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
+	"github.com/kacigaya/torrent-drive/internal/auth"
 	"github.com/kacigaya/torrent-drive/internal/drive"
 	"github.com/kacigaya/torrent-drive/internal/jobs"
 	"github.com/kacigaya/torrent-drive/internal/swarm"
@@ -33,7 +34,10 @@ type Submission struct {
 	Paused          bool   `json:"-"`
 }
 
-var errOtherCategory = errors.New("torrent is already queued in another category")
+var (
+	errOtherCategory = errors.New("torrent is already queued in another category")
+	errJobNotFound   = errors.New("job not found")
+)
 
 // QbitImport copies an existing qBittorrent torrent into a new job.
 type QbitImport struct {
@@ -42,20 +46,33 @@ type QbitImport struct {
 }
 
 type Service struct {
-	UploadRate int
-	Qbit       *QbitConfig
-	store      jobs.Store
-	drive      *drive.Client
-	seeds      *seeds
-	uploads    *rate.Limiter
-	seedMu     sync.Mutex
-	// mu guards the store and active, which maps running job IDs to their cancel functions.
-	mu     sync.Mutex
-	active map[string]context.CancelFunc
+	store   jobs.Store
+	drive   *drive.Client
+	seeds   *seeds
+	uploads *rate.Limiter
+	fail    func(error)
+	// settingsMu guards qbitServer and the pending Google sign-in, and serializes changes to settings.
+	settingsMu  sync.Mutex
+	qbitServer  *http.Server
+	flow        *auth.Flow
+	flowExpires time.Time
+	seedMu      sync.Mutex
+	// mu guards the store and every field below. active maps running job IDs to their cancel functions.
+	mu         sync.Mutex
+	active     map[string]context.CancelFunc
+	settings   Settings
+	saved      bool
+	connecting bool
+	downloads  map[string]*rate.Limiter
+	sharing    map[string]*torrent.Torrent
 }
 
 func New(stateDir string, d *drive.Client) *Service {
-	return &Service{store: jobs.Store{Dir: stateDir}, drive: d, seeds: newSeeds(d), active: map[string]context.CancelFunc{}}
+	return &Service{
+		store: jobs.Store{Dir: stateDir}, drive: d, seeds: newSeeds(d), uploads: rate.NewLimiter(0, 64<<10), fail: func(error) {},
+		active: map[string]context.CancelFunc{}, downloads: map[string]*rate.Limiter{}, sharing: map[string]*torrent.Torrent{},
+		settings: Settings{DownloadRate: MaxRate, Transfers: maxTransfers},
+	}
 }
 
 func (s *Service) save(j *jobs.Job) error {
@@ -65,11 +82,11 @@ func (s *Service) save(j *jobs.Job) error {
 }
 
 func (s *Service) Submit(req Submission) (*jobs.Job, error) {
-	if !drive.ValidID(req.Folder) || req.Folder == "root" {
+	if !ValidFolder(req.Folder) {
 		return nil, errors.New("provide a Google Drive folder ID")
 	}
-	if req.PeerUpload && s.UploadRate <= 0 {
-		return nil, errors.New("peer uploads are off on this worker; start it with --upload-rate")
+	if req.PeerUpload && s.currentSettings().UploadRate == 0 {
+		return nil, errors.New("peer uploads are off; set an upload limit above 0 in the dashboard settings")
 	}
 	if (req.Magnet == "") == (len(req.Torrent) == 0) {
 		return nil, errors.New("provide one magnet link or torrent file")
@@ -176,29 +193,27 @@ func (s *Service) Serve(ctx context.Context, socket string) error {
 	if err = os.Chmod(socket, 0660); err != nil {
 		return err
 	}
-	if s.UploadRate > 0 {
-		s.uploads = rate.NewLimiter(rate.Limit(s.UploadRate<<10), 64<<10)
-	}
 	defer s.seeds.close()
 	go s.resumeSeeding(ctx)
 	server := newServer(s.Handler())
-	servers := []*http.Server{server}
 	done := make(chan error, 2)
-	if s.Qbit != nil {
-		qbitListener, err := net.Listen("tcp", s.Qbit.Listen)
-		if err != nil {
-			return errors.New("cannot listen on the qBittorrent API address")
-		}
-		qbitServer := newServer(s.QbitHandler())
-		servers = append(servers, qbitServer)
-		go func() {
-			if err := qbitServer.Serve(qbitListener); !errors.Is(err, http.ErrServerClosed) {
-				done <- errors.New("qBittorrent API failed")
-				stop()
-			}
-		}()
-		log.Print("qBittorrent API ready")
+	s.fail = func(err error) {
+		done <- err
+		stop()
 	}
+	s.settingsMu.Lock()
+	s.mu.Lock()
+	config, saved := s.settings.Qbit, s.saved
+	s.mu.Unlock()
+	err = s.startQbit(config)
+	s.settingsMu.Unlock()
+	if err != nil {
+		if !saved {
+			return err
+		}
+		log.Print(err)
+	}
+	go s.retryQbit(ctx)
 	go func() {
 		err := s.loop(ctx)
 		done <- err
@@ -210,9 +225,8 @@ func (s *Service) Serve(ctx context.Context, socket string) error {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		for _, server := range servers {
-			server.Shutdown(shutdown)
-		}
+		server.Shutdown(shutdown)
+		s.stopQbit(shutdown)
 	}()
 	log.Print("control socket ready; torrent payload storage is RAM only")
 	if err = server.Serve(listener); errors.Is(err, http.ErrServerClosed) {
@@ -249,11 +263,11 @@ func (s *Service) resumeSeeding(ctx context.Context) {
 }
 
 func (s *Service) startSeeding(ctx context.Context, id string) error {
-	if s.uploads == nil {
-		return errors.New("peer uploads are off on this worker; start it with --upload-rate")
-	}
 	s.seedMu.Lock()
 	defer s.seedMu.Unlock()
+	if s.currentSettings().UploadRate == 0 {
+		return errors.New("peer uploads are off; set an upload limit above 0 in the dashboard settings")
+	}
 	s.mu.Lock()
 	j, err := s.store.Find(id)
 	var metadata []byte
@@ -280,6 +294,41 @@ func (s *Service) startSeeding(ctx context.Context, id string) error {
 	if s.store.Save(j) != nil {
 		s.seeds.stop(id)
 		return errors.New("cannot save job metadata")
+	}
+	return nil
+}
+
+func (s *Service) stopSeeding(id string) error {
+	s.seedMu.Lock()
+	defer s.seedMu.Unlock()
+	s.seeds.stop(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, err := s.store.Find(id)
+	if err != nil || j == nil {
+		return errJobNotFound
+	}
+	j.Seeding = false
+	if s.store.Save(j) != nil {
+		return errors.New("cannot save job metadata")
+	}
+	return nil
+}
+
+func (s *Service) stopAllSeeding() error {
+	s.mu.Lock()
+	list, err := s.store.List()
+	s.mu.Unlock()
+	if err != nil {
+		return errors.New("cannot read job metadata")
+	}
+	for _, j := range list {
+		if seeding, _ := s.seeds.status(j.ID); !seeding && !j.Seeding {
+			continue
+		}
+		if err = s.stopSeeding(j.ID); err != nil && !errors.Is(err, errJobNotFound) {
+			return err
+		}
 	}
 	return nil
 }

@@ -35,7 +35,8 @@ files can appear in Drive before the rest of the torrent finishes.
 
 Next.js builds a static React dashboard. The Go binary embeds it, serves its
 assets, and forwards a small allowlist of API routes to the worker socket.
-There is no Node.js server in production. The web container cannot read OAuth
+There is no Node.js server in production. The worker keeps the dashboard settings
+in the `settings` folder of its state directory. The web container cannot read OAuth
 credentials or job state.
 
 ## Code layout

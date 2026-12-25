@@ -31,7 +31,8 @@ or process limits.
 2. Create a **Desktop app** OAuth client and save its JSON as
    `secrets/client.json`. See [Google Drive OAuth](/docs/getting-started/google-oauth/).
 
-3. Connect your Google account. Open the URL that the command prints:
+3. Connect your Google account. You can skip this step and connect in the
+   dashboard **Settings** after step 4. Or open the URL that this command prints:
 
    ```bash
    docker compose --profile setup run --rm -T \

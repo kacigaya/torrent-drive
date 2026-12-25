@@ -32,8 +32,8 @@ type qbitClient struct {
 }
 
 func newQbitService(t *testing.T) *Service {
-	s := New(t.TempDir(), nil)
-	s.Qbit = &QbitConfig{Listen: "127.0.0.1:0", Username: "arr", Password: "0123456789abcdef", Categories: map[string]QbitCategory{
+	s := New(t.TempDir(), &drive.Client{})
+	s.settings.Qbit = &QbitConfig{Listen: "127.0.0.1:0", Username: "arr", Password: "0123456789abcdef", Categories: map[string]QbitCategory{
 		"radarr": {Folder: "movies-id", Path: "/data/Downloads/radarr"},
 		"sonarr": {Folder: "series-id", Path: "/data/Downloads/sonarr"},
 	}}
@@ -42,7 +42,7 @@ func newQbitService(t *testing.T) *Service {
 
 func newQbitClient(t *testing.T, s *Service) *qbitClient {
 	t.Helper()
-	c := &qbitClient{t: t, h: s.QbitHandler()}
+	c := &qbitClient{t: t, h: s.QbitHandler(s.settings.Qbit)}
 	w := c.form("auth/login", url.Values{"username": {"arr"}, "password": {"0123456789abcdef"}})
 	if w.Body.String() != "Ok." || len(w.Result().Cookies()) != 1 {
 		t.Fatal("login failed", w.Code, w.Body)
@@ -82,7 +82,7 @@ func (c *qbitClient) torrents(category string) []qbitTorrent {
 
 func TestQbitAPIRequiresLogin(t *testing.T) {
 	s := newQbitService(t)
-	c := &qbitClient{t: t, h: s.QbitHandler()}
+	c := &qbitClient{t: t, h: s.QbitHandler(s.settings.Qbit)}
 	for _, login := range []url.Values{{}, {"username": {"arr"}}, {"username": {"arr"}, "password": {"wrong"}}, {"username": {"other"}, "password": {"0123456789abcdef"}}} {
 		if w := c.form("auth/login", login); w.Body.String() != "Fails." || len(w.Result().Cookies()) != 0 {
 			t.Fatal("bad login accepted", login)
@@ -183,7 +183,7 @@ func TestQbitAPIAddsStoppedTorrentFile(t *testing.T) {
 }
 
 func TestQbitTorrentStateAndPath(t *testing.T) {
-	c, now := newQbitService(t).Qbit, time.Now()
+	c, now := newQbitService(t).settings.Qbit, time.Now()
 	for status, want := range map[string]string{jobs.Queued: "queuedDL", jobs.Running: "downloading", jobs.RetryWait: "stalledDL", jobs.Paused: "stoppedDL", jobs.Failed: "error"} {
 		if got := c.torrent(&jobs.Job{Status: status, Category: "radarr"}, now); got.State != want || got.Progress != 0 {
 			t.Fatal(status, got.State, got.Progress)
@@ -254,7 +254,7 @@ func TestQbitServesNextToControlSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Qbit.Listen = probe.Addr().String()
+	s.settings.Qbit.Listen = probe.Addr().String()
 	socket := testControlSocket(t)
 	if s.Serve(t.Context(), socket) == nil {
 		t.Fatal("worker started without its qBittorrent API address")
@@ -265,7 +265,7 @@ func TestQbitServesNextToControlSocket(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(ctx, socket) }()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		r, err := http.Get("http://" + s.Qbit.Listen + "/api/v2/app/version")
+		r, err := http.Get("http://" + s.settings.Qbit.Listen + "/api/v2/app/version")
 		if err == nil {
 			r.Body.Close()
 			if r.StatusCode != 403 {

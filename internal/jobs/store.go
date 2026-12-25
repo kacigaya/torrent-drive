@@ -65,7 +65,7 @@ func (s Store) Save(j *Job) error {
 	if err = s.CheckSpace(int64(len(b))); err != nil {
 		return err
 	}
-	return atomicWrite(s.manifest(j.ID), b)
+	return AtomicWrite(s.manifest(j.ID), b)
 }
 
 // SaveTorrent stores the job's torrent metadata.
@@ -73,7 +73,7 @@ func (s Store) SaveTorrent(id string, data []byte) error {
 	if err := s.CheckSpace(int64(len(data))); err != nil {
 		return err
 	}
-	return atomicWrite(s.torrent(id), data)
+	return AtomicWrite(s.torrent(id), data)
 }
 
 // Torrent returns saved torrent metadata. It returns os.ErrNotExist for a
@@ -132,7 +132,7 @@ func (s Store) Find(id string) (*Job, error) {
 	return nil, nil
 }
 
-func atomicWrite(path string, b []byte) error {
+func AtomicWrite(path string, b []byte) error {
 	f, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
