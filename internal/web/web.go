@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -227,6 +228,11 @@ func allowedWebAPI(r *http.Request) bool {
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		return err == nil && len(query) == 1 && len(query["parent"]) == 1 && drive.ValidID(query.Get("parent"))
 	}
+	parts := strings.Split(r.URL.Path, "/")
+	job := len(parts) == 5 && parts[1] == "api" && parts[2] == "jobs" && jobs.ValidID(parts[3])
+	if r.Method == http.MethodGet && job && parts[4] == "files" {
+		return r.URL.RawQuery == ""
+	}
 	if r.Method != http.MethodPost || r.URL.RawQuery != "" {
 		return false
 	}
@@ -234,8 +240,7 @@ func allowedWebAPI(r *http.Request) bool {
 	case "/api/jobs", "/api/jobs/clear-completed", "/api/settings", "/api/drive/connect", "/api/drive/finish":
 		return true
 	}
-	parts := strings.Split(r.URL.Path, "/")
-	return len(parts) == 5 && parts[1] == "api" && parts[2] == "jobs" && jobs.ValidID(parts[3]) && (parts[4] == "pause" || parts[4] == "retry" || parts[4] == "clear" || parts[4] == "seed" || parts[4] == "unseed")
+	return job && slices.Contains([]string{"pause", "retry", "clear", "seed", "unseed", "up", "down", "files"}, parts[4])
 }
 
 // Serve listens on config.Socket, or on the loopback TCP address config.Listen.

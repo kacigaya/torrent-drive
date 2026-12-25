@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/kacigaya/torrent-drive/internal/jobs"
@@ -29,6 +30,8 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /jobs/{id}/{action}", s.jobAction)
 	mux.HandleFunc("POST /jobs/{id}/seed", s.seedJob)
 	mux.HandleFunc("POST /jobs/{id}/unseed", s.unseedJob)
+	mux.HandleFunc("GET /jobs/{id}/files", s.showFiles)
+	mux.HandleFunc("POST /jobs/{id}/files", s.selectFiles)
 	mux.HandleFunc("GET /folders", s.listFolders)
 	mux.HandleFunc("GET /settings", s.showSettings)
 	mux.HandleFunc("POST /settings", s.saveSettings)
@@ -49,7 +52,9 @@ func (s *Service) listJobs(w http.ResponseWriter, _ *http.Request) {
 	views := make([]jobs.View, 0, len(list))
 	for _, j := range list {
 		v := j.View()
-		v.Seeding, v.Seeded = s.seeds.status(j.ID)
+		seeding, sent := s.seeds.status(j.ID)
+		v.Seeding = seeding
+		v.Seeded += sent
 		views = append(views, v)
 	}
 	writeJSON(w, 200, views)
@@ -96,7 +101,7 @@ func (s *Service) clearCompleted(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(204)
 }
 
-// jobAction handles pause, retry, and clear for one job. Clear removes any job that is not active.
+// jobAction handles pause, retry, up, down, and clear for one job. Clear removes any job that is not active.
 func (s *Service) jobAction(w http.ResponseWriter, r *http.Request) {
 	id, action := r.PathValue("id"), r.PathValue("action")
 	s.mu.Lock()
@@ -138,11 +143,133 @@ func (s *Service) jobAction(w http.ResponseWriter, r *http.Request) {
 			j.Status = jobs.Paused
 		} else {
 			j.Status, j.Attempts, j.Error, j.RetryAt = jobs.Queued, 0, "", time.Time{}
+			if len(j.Files) > 0 {
+				j.ChooseFiles = false
+			}
 		}
+	case "up", "down":
+		if j.Status == jobs.Complete {
+			http.Error(w, "job already complete", 409)
+			return
+		}
+		step := 1
+		if action == "up" {
+			step = -1
+		}
+		if s.move(id, step) != nil {
+			http.Error(w, "cannot save the queue order", 500)
+			return
+		}
+		w.WriteHeader(204)
+		return
 	default:
 		http.Error(w, "unknown job action", 404)
 		return
 	}
+	if s.store.Save(j) != nil {
+		http.Error(w, "cannot save job metadata", 500)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (s *Service) move(id string, step int) error {
+	list, err := s.store.List()
+	if err != nil {
+		return err
+	}
+	last := 0
+	for _, j := range list {
+		last = max(last, j.Position)
+	}
+	waiting := slices.DeleteFunc(list, func(j *jobs.Job) bool { return j.Status == jobs.Complete || s.active[j.ID] != nil })
+	from := slices.IndexFunc(waiting, func(j *jobs.Job) bool { return j.ID == id })
+	to := from + step
+	if to < 0 || to >= len(waiting) {
+		return nil
+	}
+	waiting[from], waiting[to] = waiting[to], waiting[from]
+	for i, j := range waiting {
+		j.Position = last + 1 + i
+		if err = s.store.Save(j); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type fileView struct {
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	Selected bool   `json:"selected"`
+	Verified bool   `json:"verified"`
+}
+
+func (s *Service) showFiles(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	j, err := s.store.Find(r.PathValue("id"))
+	s.mu.Unlock()
+	if err != nil {
+		http.Error(w, "cannot read job metadata", 500)
+		return
+	}
+	if j == nil {
+		http.Error(w, errJobNotFound.Error(), 404)
+		return
+	}
+	files := make([]fileView, 0, len(j.Files))
+	for _, f := range j.Files {
+		files = append(files, fileView{f.Path, f.Size, !f.Skip, f.Verified})
+	}
+	writeJSON(w, 200, files)
+}
+
+func (s *Service) selectFiles(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Selected []int `json:"selected"`
+	}
+	if decodeStrict(http.MaxBytesReader(w, r.Body, 64<<10), &req) != nil {
+		http.Error(w, "invalid file selection", 400)
+		return
+	}
+	id := r.PathValue("id")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, err := s.store.Find(id)
+	switch {
+	case err != nil:
+		http.Error(w, "cannot read job metadata", 500)
+		return
+	case j == nil:
+		http.Error(w, errJobNotFound.Error(), 404)
+		return
+	case s.active[id] != nil:
+		http.Error(w, "pause the transfer before you change its files", 409)
+		return
+	case j.Status == jobs.Complete:
+		http.Error(w, "job already complete", 409)
+		return
+	case len(j.Files) == 0:
+		http.Error(w, "the file list is not known yet", 409)
+		return
+	case len(req.Selected) == 0:
+		http.Error(w, "select at least one file", 400)
+		return
+	}
+	for i := range j.Files {
+		j.Files[i].Skip = !j.Files[i].Verified
+	}
+	for _, i := range req.Selected {
+		if i < 0 || i >= len(j.Files) {
+			http.Error(w, "unknown file in the selection", 400)
+			return
+		}
+		j.Files[i].Skip = false
+	}
+	if j.Choosing() {
+		j.Status = jobs.Queued
+	}
+	j.ChooseFiles = false
 	if s.store.Save(j) != nil {
 		http.Error(w, "cannot save job metadata", 500)
 		return

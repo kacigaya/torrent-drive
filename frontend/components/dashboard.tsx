@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { MorphIcon, type IconNode } from "morphicons/react";
-import { ArrowDownToLineIcon, FileIcon, UploadIcon, ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, PauseIcon, PlayIcon, RotateCcwIcon, SettingsIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowDownToLineIcon, ArrowUpIcon, FileIcon, UploadIcon, ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, ListChecksIcon, PauseIcon, PlayIcon, RotateCcwIcon, SettingsIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
+import { FileSelection } from "@/components/file-selection";
 import { FolderPicker } from "@/components/folder-picker";
 import { SettingsDialog } from "@/components/settings";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
@@ -219,6 +220,25 @@ function SeedAction({ job, reload, connected }: { job: Job; reload: () => Promis
   return <Button variant="outline" size="sm" className="shrink-0" loading={pending} disabled={!connected} onClick={perform} aria-label={`${text} ${job.name || "torrent"}`}>{seeding ? <SquareIcon aria-hidden="true" /> : <UploadIcon aria-hidden="true" />}<span className="max-sm:sr-only">{text}</span></Button>;
 }
 
+function QueueMove({ job, position, total, reload, connected }: { job: Job; position: number; total: number; reload: () => Promise<void>; connected: boolean }) {
+  const [pending, setPending] = useState(false);
+  async function move(direction: "up" | "down") {
+    if (pending) return;
+    setPending(true);
+    try {
+      await api(`/jobs/${encodeURIComponent(job.id)}/${direction}`, {}); await reload();
+      requestAnimationFrame(() => document.getElementById(`${direction}-${job.id}`)?.focus());
+    }
+    catch (failure) { toastManager.add({ type: "error", title: "Cannot move transfer", description: message(failure) }); }
+    finally { setPending(false); }
+  }
+  const button = (direction: "up" | "down", Icon: typeof ArrowUpIcon, edge: boolean) => <Tooltip>
+    <TooltipTrigger render={<Button id={`${direction}-${job.id}`} variant="ghost" size="icon-sm" className="aria-disabled:opacity-40" aria-disabled={edge || !connected} onClick={() => { if (!edge && connected) void move(direction); }} aria-label={`Move ${job.name || "torrent"} ${direction}, position ${position} of ${total}`} />}><Icon aria-hidden="true" /></TooltipTrigger>
+    <TooltipPopup>Move {direction}</TooltipPopup>
+  </Tooltip>;
+  return <div className="flex shrink-0 gap-1">{button("up", ArrowUpIcon, position === 1)}{button("down", ArrowDownIcon, position === total)}</div>;
+}
+
 // Clearing removes the job from this list only. Verified files stay in Google Drive.
 // An unfinished job loses its progress, so the first click asks for confirmation.
 function ClearJob({ job, reload, connected }: { job: Job; reload: () => Promise<void>; connected: boolean }) {
@@ -270,8 +290,9 @@ function ClearAll({ reload, connected }: { reload: () => Promise<void>; connecte
   </Button>;
 }
 
-function JobDetails({ job }: { job: Job }) {
-  return <Collapsible>
+function JobDetails({ job, chooseFiles }: { job: Job; chooseFiles: (id: string) => void }) {
+  const total = job.files + (job.skipped_files ?? 0);
+  return <Collapsible className="min-w-0 flex-1">
     <CollapsibleTrigger className="group flex min-h-8 items-center gap-1 rounded-md text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
       <ChevronRightIcon aria-hidden="true" className="size-4 transition-transform group-data-panel-open:rotate-90 motion-reduce:transition-none" />Details
     </CollapsibleTrigger>
@@ -279,13 +300,18 @@ function JobDetails({ job }: { job: Job }) {
       <dl className="mt-2 grid gap-2 text-sm">
         <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2"><dt className="text-muted-foreground">Job ID</dt><dd><code className="break-all font-mono text-xs">{job.id}</code></dd></div>
         <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2"><dt className="text-muted-foreground">Destination</dt><dd><a href={folderUrl(job.folder)} target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline-offset-4 hover:underline">Open Drive folder<NewTabHint /></a></dd></div>
+        {total > 1 && <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2"><dt className="text-muted-foreground">Files</dt><dd className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="tabular-nums">{job.files} of {total} selected</span>
+          {job.status === "running" && <span className="text-muted-foreground">Pause the transfer to change them.</span>}
+          {job.status !== "running" && job.status !== "complete" && <button type="button" onClick={() => chooseFiles(job.id)} className="cursor-pointer rounded-sm font-medium text-brand underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">Change files</button>}
+        </dd></div>}
         {job.results?.map(file => <div key={file.drive_id} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2"><dt className="text-muted-foreground">SHA-256</dt><dd><span className="block break-words">{file.path}</span><code className="block break-all font-mono text-muted-foreground text-xs">{file.sha256}</code></dd></div>)}
       </dl>
     </CollapsiblePanel>
   </Collapsible>;
 }
 
-function CurrentTransfer({ job, speed, reload, connected }: { job: Job; speed: number | null; reload: () => Promise<void>; connected: boolean }) {
+function CurrentTransfer({ job, speed, reload, connected, chooseFiles }: { job: Job; speed: number | null; reload: () => Promise<void>; connected: boolean; chooseFiles: (id: string) => void }) {
   const verifying = job.total_bytes > 0 && job.uploaded_bytes >= job.total_bytes;
   const percent = job.total_bytes ? Math.min(100, job.uploaded_bytes / job.total_bytes * 100) : 0;
   const rateLabel = !connected ? "Reconnecting" : verifying ? "Checking file contents" : !job.files ? "Fetching metadata" : speed === null ? "Measuring" : speed > 0 ? `${bytes(speed)}/s` : "Waiting for peers";
@@ -308,13 +334,14 @@ function CurrentTransfer({ job, speed, reload, connected }: { job: Job; speed: n
         <div><dt className="text-muted-foreground text-xs">Files verified</dt><dd className="mt-1 font-medium text-sm">{job.verified_files} <span className="font-normal text-muted-foreground">/ {job.files}</span></dd></div>
       </dl>
       {job.error && <p className="mt-4 text-destructive-foreground text-sm">{job.error}</p>}
-      <div className="mt-5 border-t pt-3"><JobDetails job={job} /></div>
+      <div className="mt-5 flex border-t pt-3"><JobDetails job={job} chooseFiles={chooseFiles} /></div>
     </CardPanel>
   </Card>;
 }
 
-function JobRow({ job, reload, connected }: { job: Job; reload: () => Promise<void>; connected: boolean }) {
+function JobRow({ job, position, total, reload, connected, chooseFiles }: { job: Job; position: number; total: number; reload: () => Promise<void>; connected: boolean; chooseFiles: (id: string) => void }) {
   const complete = job.status === "complete";
+  const sent = job.seeded_bytes ?? 0;
   const percent = job.total_bytes ? Math.min(100, job.uploaded_bytes / job.total_bytes * 100) : 0;
   const retryTime = job.status === "retry_wait" && job.retry_at && !job.retry_at.startsWith("0001") ? new Date(job.retry_at) : null;
   const target = driveTarget(job);
@@ -323,10 +350,11 @@ function JobRow({ job, reload, connected }: { job: Job; reload: () => Promise<vo
       <div className="min-w-0">
         <h3 id={`name-${job.id}`} className="font-medium text-sm/snug">{job.name ? breakable(job.name) : "Name appears when the transfer starts"}</h3>
         <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs tabular-nums">
-          <Badge variant={badgeVariant[job.status] ?? "secondary"}>{states[job.status] ?? "Unknown state"}</Badge>
+          <Badge variant={job.choosing ? "warning" : badgeVariant[job.status] ?? "secondary"}>{job.choosing ? "Needs file selection" : states[job.status] ?? "Unknown state"}</Badge>
           {job.total_bytes > 0 && <span>{complete ? bytes(job.total_bytes) : `${bytes(job.uploaded_bytes)} of ${bytes(job.total_bytes)}`}</span>}
           {job.files > 0 && <span>· {job.verified_files} of {job.files} {job.files === 1 ? "file" : "files"} verified</span>}
-          {job.seeding && <span>· Seeding, {bytes(job.seeded_bytes ?? 0)} sent</span>}
+          {Boolean(job.skipped_files) && <span>· {job.skipped_files} skipped</span>}
+          {(job.seeding || sent > 0) && <span>· {job.seeding && "Seeding, "}{bytes(sent)} sent{job.total_bytes > 0 && `, ratio ${(sent / job.total_bytes).toFixed(2)}`}</span>}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
@@ -335,23 +363,25 @@ function JobRow({ job, reload, connected }: { job: Job; reload: () => Promise<vo
               <SeedAction job={job} reload={reload} connected={connected} />
               <Button variant="outline" size="sm" render={newTab(target)}><ExternalLinkIcon aria-hidden="true" />Open<span className="sr-only"> {job.name} in Google Drive</span><NewTabHint /></Button>
             </>
-          : <JobAction job={job} reload={reload} connected={connected} />}
+          : job.choosing
+            ? <Button size="sm" disabled={!connected} onClick={() => chooseFiles(job.id)}><ListChecksIcon aria-hidden="true" />Choose files<span className="sr-only"> for {job.name}</span></Button>
+            : <JobAction job={job} reload={reload} connected={connected} />}
         {job.status !== "running" && <ClearJob job={job} reload={reload} connected={connected} />}
       </div>
     </div>
     {!complete && job.total_bytes > 0 && <Progress value={percent} className="mt-3" aria-label={`Upload progress for ${job.name || "torrent"}`}><ProgressTrack className="h-1"><ProgressIndicator className="bg-brand" /></ProgressTrack></Progress>}
     {job.error && <p className="mt-2 text-destructive-foreground text-sm">{job.error}</p>}
     {retryTime && !Number.isNaN(retryTime.valueOf()) && <p className="mt-2 text-muted-foreground text-xs">Next retry at {retryTime.toLocaleTimeString()}.</p>}
-    <div className="mt-2"><JobDetails job={job} /></div>
+    <div className="mt-2 flex items-start gap-2"><JobDetails job={job} chooseFiles={chooseFiles} />{!complete && total > 1 && <QueueMove job={job} position={position} total={total} reload={reload} connected={connected} />}</div>
   </article></FramePanel>;
 }
 
 const VISIBLE_JOBS = 4;
 
-function JobSection({ title, jobs, reload, connected, clearable = false }: { title: string; jobs: Job[]; reload: () => Promise<void>; connected: boolean; clearable?: boolean }) {
+function JobSection({ title, jobs, reload, connected, chooseFiles, clearable = false }: { title: string; jobs: Job[]; reload: () => Promise<void>; connected: boolean; chooseFiles: (id: string) => void; clearable?: boolean }) {
   const id = useId();
   const [expanded, setExpanded] = useState(false);
-  const row = (job: Job) => <JobRow key={job.id} job={job} reload={reload} connected={connected} />;
+  const row = (job: Job) => <JobRow key={job.id} job={job} position={jobs.indexOf(job) + 1} total={jobs.length} chooseFiles={chooseFiles} reload={reload} connected={connected} />;
   const hidden = jobs.slice(VISIBLE_JOBS);
   return <section aria-labelledby={id}>
     <Frame>
@@ -378,13 +408,14 @@ function fileData(file: File): Promise<string> {
   });
 }
 
-function SubmissionForm({ reload, defaultFolder, uploads }: { reload: () => Promise<void>; defaultFolder: string; uploads: boolean }) {
+function SubmissionForm({ reload, defaultFolder, uploads, chooseFiles }: { reload: () => Promise<void>; defaultFolder: string; uploads: boolean; chooseFiles: (id: string) => void }) {
   const [mode, setMode] = useState("magnet");
   const [magnet, setMagnet] = useState("");
   const [chosen, setChosen] = useState<{ id: string; name: string } | null>(null);
   const folder = chosen?.id ?? defaultFolder;
   const folderName = chosen?.name ?? (defaultFolder ? "Default Drive folder" : "Choose a folder");
   const [picking, setPicking] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [discovery, setDiscovery] = useState(false);
   const [peerUpload, setPeerUpload] = useState(false);
   const [pending, setPending] = useState(false);
@@ -395,6 +426,7 @@ function SubmissionForm({ reload, defaultFolder, uploads }: { reload: () => Prom
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const chooseRef = useRef<HTMLButtonElement>(null);
+  const choosingId = useId();
   const discoveryId = useId();
   const peerUploadId = useId();
   function pick(chosen: File | undefined) {
@@ -415,10 +447,11 @@ function SubmissionForm({ reload, defaultFolder, uploads }: { reload: () => Prom
     setPending(true);
     try {
       const source = mode === "file" && file ? { torrent: await fileData(file) } : { magnet: magnet.trim() };
-      const job = await api("/jobs", { folder: id, public_discovery: discovery, peer_upload: uploads && peerUpload, ...source });
+      const job = await api("/jobs", { folder: id, public_discovery: discovery, peer_upload: uploads && peerUpload, choose_files: choosing, ...source });
       if (!record(job) || typeof job.id !== "string") throw new Error("The submission returned no job ID.");
-      setMagnet(""); setFile(null); setDiscovery(false); setPeerUpload(false);
-      toastManager.add({ type: "success", title: "Transfer added", description: `Files go to ${folderName}.` });
+      setMagnet(""); setFile(null); setChoosing(false); setDiscovery(false); setPeerUpload(false);
+      if (job.choosing === true) chooseFiles(job.id);
+      else toastManager.add({ type: "success", title: "Transfer added", description: `Files go to ${folderName}.` });
       await reload();
     } catch (error) { setSubmitError(`${message(error)} Check your transfers before you submit again.`); }
     finally { setPending(false); }
@@ -480,6 +513,14 @@ function SubmissionForm({ reload, defaultFolder, uploads }: { reload: () => Prom
 
         <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
           <div className="grid gap-1">
+            <Label htmlFor={choosingId}>Choose files first</Label>
+            <p className="text-muted-foreground text-xs">Waits for your selection when the torrent has more than one file.</p>
+          </div>
+          <Switch id={choosingId} checked={choosing} onCheckedChange={setChoosing} disabled={pending} />
+        </div>
+
+        <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
+          <div className="grid gap-1">
             <Label htmlFor={discoveryId}>Public peer discovery</Label>
             <p className="text-muted-foreground text-xs">Uses DHT and peer exchange. Turn on only for public magnets, never for private trackers.</p>
           </div>
@@ -526,7 +567,7 @@ function driveTarget(job: Job) {
 }
 
 // Announce finished and failed transfers. The first load sets the baseline, so old jobs stay quiet.
-function useStatusToasts(jobs: Job[] | null) {
+function useStatusToasts(jobs: Job[] | null, chooseFiles: (id: string) => void) {
   const seen = useRef<Map<string, string> | null>(null);
   useEffect(() => {
     if (!jobs) return;
@@ -538,9 +579,10 @@ function useStatusToasts(jobs: Job[] | null) {
       if (before === undefined || before === job.status) continue;
       const name = job.name || "A torrent";
       if (job.status === "complete") toastManager.add({ type: "success", title: "Upload verified", description: `${name} is in Google Drive.`, actionProps: { children: "Open", onClick: () => window.open(driveTarget(job), "_blank", "noopener,noreferrer") } });
+      if (job.choosing) toastManager.add({ type: "info", title: "Choose files", description: `${name} waits for your selection.`, actionProps: { children: "Choose files", onClick: () => chooseFiles(job.id) } });
       if (job.status === "failed") toastManager.add({ type: "error", title: "Transfer failed", description: job.error ? `${name}: ${job.error}` : `${name} stopped. Retry it from the list.`, timeout: 0 });
     }
-  }, [jobs]);
+  }, [jobs, chooseFiles]);
 }
 
 // Mirrors the dashboard layout while the settings load, so nothing jumps when it appears.
@@ -595,7 +637,9 @@ export default function Dashboard() {
 
 function DashboardContent({ settings, openSettings }: { settings: Settings; openSettings: () => void }) {
   const { jobs, speeds, connected, error, reload } = useTransfers();
-  useStatusToasts(jobs);
+  const [files, setFiles] = useState({ open: false, id: "" });
+  const chooseFiles = useCallback((id: string) => setFiles({ open: true, id }), []);
+  useStatusToasts(jobs, chooseFiles);
   const running = jobs?.filter(job => job.status === "running") ?? [];
   const queued = jobs?.filter(job => job.status !== "complete" && job.status !== "running") ?? [];
   // Newest completed transfers first.
@@ -620,7 +664,7 @@ function DashboardContent({ settings, openSettings }: { settings: Settings; open
           {!jobs
             ? <LoadingTransfers error={error} />
             : running.length
-              ? <section aria-label="Current transfers" className="grid min-w-0 gap-6">{running.map(job => <CurrentTransfer key={job.id} job={job} speed={speeds[job.id] ?? null} reload={reload} connected={connected} />)}</section>
+              ? <section aria-label="Current transfers" className="grid min-w-0 gap-6">{running.map(job => <CurrentTransfer key={job.id} job={job} speed={speeds[job.id] ?? null} chooseFiles={chooseFiles} reload={reload} connected={connected} />)}</section>
               : <Card><Empty className="py-12">
                   <EmptyHeader>
                     <EmptyMedia variant="icon"><ArrowDownToLineIcon aria-hidden="true" /></EmptyMedia>
@@ -629,11 +673,12 @@ function DashboardContent({ settings, openSettings }: { settings: Settings; open
                   </EmptyHeader>
                   {!queued.length && <EmptyContent><Button variant="outline" onClick={focusForm}>Add a torrent</Button></EmptyContent>}
                 </Empty></Card>}
-          {queued.length > 0 && <JobSection title="Up next" jobs={queued} reload={reload} connected={connected} />}
-          {completed.length > 0 && <JobSection title="In Google Drive" jobs={completed} reload={reload} connected={connected} clearable />}
+          {queued.length > 0 && <JobSection title="Up next" jobs={queued} chooseFiles={chooseFiles} reload={reload} connected={connected} />}
+          {completed.length > 0 && <JobSection title="In Google Drive" jobs={completed} chooseFiles={chooseFiles} reload={reload} connected={connected} clearable />}
         </div>
-        <SubmissionForm reload={reload} defaultFolder={settings.default_folder} uploads={settings.upload_rate > 0} />
+        <SubmissionForm reload={reload} defaultFolder={settings.default_folder} uploads={settings.upload_rate > 0} chooseFiles={chooseFiles} />
       </div>
+      <FileSelection open={files.open} onOpenChange={open => setFiles({ ...files, open })} id={files.id} starts={jobs?.some(job => job.id === files.id) ? Boolean(jobs.find(job => job.id === files.id)?.choosing) : true} reload={reload} />
     </main>
     <footer className="mx-auto flex w-full max-w-6xl flex-col gap-2 border-t px-5 py-6 text-muted-foreground text-sm sm:flex-row sm:items-center sm:justify-between sm:px-8">
       <p>Made with Next.js and Go</p>

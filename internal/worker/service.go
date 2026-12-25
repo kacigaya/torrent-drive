@@ -27,6 +27,7 @@ import (
 type Submission struct {
 	PublicDiscovery bool   `json:"public_discovery,omitempty"`
 	PeerUpload      bool   `json:"peer_upload,omitempty"`
+	ChooseFiles     bool   `json:"choose_files,omitempty"`
 	Folder          string `json:"folder"`
 	Magnet          string `json:"magnet,omitempty"`
 	Torrent         []byte `json:"torrent,omitempty"`
@@ -92,6 +93,8 @@ func (s *Service) Submit(req Submission) (*jobs.Job, error) {
 		return nil, errors.New("provide one magnet link or torrent file")
 	}
 	var spec *torrent.TorrentSpec
+	var files []drive.Transfer
+	name := ""
 	if req.Magnet != "" {
 		if len(req.Magnet) > 16384 {
 			return nil, errors.New("magnet link exceeds 16 KiB")
@@ -110,6 +113,16 @@ func (s *Service) Submit(req Submission) (*jobs.Job, error) {
 		}
 		if spec, err = torrent.TorrentSpecFromMetaInfoErr(mi); err != nil {
 			return nil, errors.New("invalid torrent specification")
+		}
+		if req.ChooseFiles {
+			info, err := mi.UnmarshalInfo()
+			if err != nil {
+				return nil, errors.New("invalid torrent info")
+			}
+			if files, err = listFiles(&info); err != nil {
+				return nil, err
+			}
+			name = info.BestName()
 		}
 	}
 	hash := spec.InfoHash.HexString()
@@ -132,8 +145,9 @@ func (s *Service) Submit(req Submission) (*jobs.Job, error) {
 			}
 		}
 	}
-	unfinished := 0
+	unfinished, position := 0, 0
 	for _, j := range list {
+		position = max(position, j.Position)
 		if j.Status != jobs.Complete {
 			unfinished++
 		}
@@ -145,8 +159,8 @@ func (s *Service) Submit(req Submission) (*jobs.Job, error) {
 	if err = s.store.CheckSpace(int64(len(req.Torrent)) + 16<<20); err != nil {
 		return nil, err
 	}
-	j := &jobs.Job{ID: jobs.NewID(), Folder: req.Folder, Magnet: req.Magnet, PublicDiscovery: req.PublicDiscovery, PeerUpload: req.PeerUpload, Status: jobs.Queued, Created: time.Now().UTC(), Hash: hash, Category: req.Category}
-	if req.Paused {
+	j := &jobs.Job{ID: jobs.NewID(), Folder: req.Folder, Magnet: req.Magnet, PublicDiscovery: req.PublicDiscovery, PeerUpload: req.PeerUpload, ChooseFiles: req.ChooseFiles, Name: name, Files: files, Position: position + 1, Status: jobs.Queued, Created: time.Now().UTC(), Hash: hash, Category: req.Category}
+	if req.Paused || len(files) > 1 {
 		j.Status = jobs.Paused
 	}
 	if len(req.Torrent) > 0 {
@@ -193,8 +207,12 @@ func (s *Service) Serve(ctx context.Context, socket string) error {
 	if err = os.Chmod(socket, 0660); err != nil {
 		return err
 	}
-	defer s.seeds.close()
+	defer func() {
+		s.countSeeding()
+		s.seeds.close()
+	}()
 	go s.resumeSeeding(ctx)
+	go s.watchSeeding(ctx)
 	server := newServer(s.Handler())
 	done := make(chan error, 2)
 	s.fail = func(err error) {
@@ -281,6 +299,9 @@ func (s *Service) startSeeding(ctx context.Context, id string) error {
 	if j.Status != jobs.Complete {
 		return errors.New("only finished transfers can seed")
 	}
+	if ratioReached(j, s.currentSettings().SeedRatio) {
+		return errors.New("this transfer reached the ratio limit; raise the limit in the dashboard settings to seed it again")
+	}
 	if err = s.seeds.start(ctx, j, metadata, s.uploads); err != nil {
 		return err
 	}
@@ -301,6 +322,7 @@ func (s *Service) startSeeding(ctx context.Context, id string) error {
 func (s *Service) stopSeeding(id string) error {
 	s.seedMu.Lock()
 	defer s.seedMu.Unlock()
+	sent := s.seeds.take(id)
 	s.seeds.stop(id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -309,10 +331,54 @@ func (s *Service) stopSeeding(id string) error {
 		return errJobNotFound
 	}
 	j.Seeding = false
+	j.Seeded += sent
 	if s.store.Save(j) != nil {
 		return errors.New("cannot save job metadata")
 	}
 	return nil
+}
+
+func ratioReached(j *jobs.Job, limit float64) bool {
+	return limit > 0 && float64(j.Seeded) >= limit*float64(j.View().Total)
+}
+
+func (s *Service) watchSeeding(ctx context.Context) {
+	ticker := time.NewTicker(seedCheckDelay)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.countSeeding()
+		}
+	}
+}
+
+func (s *Service) countSeeding() {
+	s.seedMu.Lock()
+	defer s.seedMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := s.store.List()
+	if err != nil {
+		return
+	}
+	for _, j := range list {
+		if !j.Seeding {
+			continue
+		}
+		sent := s.seeds.take(j.ID)
+		j.Seeded += sent
+		reached := ratioReached(j, s.settings.SeedRatio)
+		if reached {
+			s.seeds.stop(j.ID)
+			j.Seeding = false
+		}
+		if (reached || sent > 0) && s.store.Save(j) != nil {
+			log.Printf("job %s: cannot save the seeded bytes", j.ID)
+		}
+	}
 }
 
 func (s *Service) stopAllSeeding() error {

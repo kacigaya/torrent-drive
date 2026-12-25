@@ -475,3 +475,43 @@ func TestPeerUploadsAcrossEvictedPieces(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowSkipsUnwantedPieces(t *testing.T) {
+	const size = 64 << 10
+	data := bytes.Repeat([]byte("Public domain test data.\n"), 40000)[:12*size]
+	mi := testkit.Metainfo(data, size)
+	seed := testkit.StartSeeder(t, data, mi)
+	ram := NewStore()
+	config := NewClientConfig(ram)
+	config.DisableTrackers = true
+	c, err := torrent.NewClient(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	spec, _ := torrent.TorrentSpecFromMetaInfoErr(mi)
+	spec.DisallowDataDownload = true
+	download, err := Add(t.Context(), c, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer download.Drop()
+	download.AddClientPeer(seed)
+	source := NewPieceSource(download, ram)
+	source.Want(size+10, size)
+	source.Want(5*size, 0)
+	source.Want(8*size, 2*size)
+	download.AllowDataDownload()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for _, read := range [][2]int64{{size + 10, size}, {8 * size, 2 * size}} {
+		out := make([]byte, read[1])
+		if err = source.ReadAt(ctx, out, read[0]); err != nil || !bytes.Equal(out, data[read[0]:read[0]+read[1]]) {
+			t.Fatal("wanted bytes differ", err)
+		}
+	}
+	stats := download.Stats()
+	if got := stats.BytesReadData.Int64(); got != 4*size {
+		t.Fatalf("downloaded %d bytes, want %d", got, 4*size)
+	}
+}

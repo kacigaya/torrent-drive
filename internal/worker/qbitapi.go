@@ -106,7 +106,7 @@ func qbitState(j *jobs.Job, now time.Time) string {
 	case jobs.Paused:
 		return "stoppedDL"
 	case jobs.Complete:
-		if now.Sub(j.Updated) < qbitMountDelay {
+		if now.Sub(j.Finished) < qbitMountDelay {
 			return "moving"
 		}
 		return "stoppedUP"
@@ -313,8 +313,8 @@ func (s *Service) keepImported(ctx context.Context, id string) error {
 		return nil
 	}
 	folder := j.Folder
-	if len(j.Files) > 0 {
-		main := slices.MaxFunc(j.Files, func(a, b drive.Transfer) int { return cmp.Compare(a.Size, b.Size) })
+	if files := slices.DeleteFunc(slices.Clone(j.Files), func(f drive.Transfer) bool { return f.Skip }); len(files) > 0 {
+		main := slices.MaxFunc(files, func(a, b drive.Transfer) int { return cmp.Compare(a.Size, b.Size) })
 		if file, exists, err := s.drive.Get(ctx, main.ID); err == nil && exists && len(file.Parents) > 0 {
 			folder = file.Parents[0]
 		}

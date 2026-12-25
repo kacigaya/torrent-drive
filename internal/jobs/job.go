@@ -33,7 +33,10 @@ type Folder struct {
 type Job struct {
 	PublicDiscovery bool             `json:"public_discovery,omitempty"`
 	PeerUpload      bool             `json:"peer_upload,omitempty"`
+	ChooseFiles     bool             `json:"choose_files,omitempty"`
 	Seeding         bool             `json:"seeding,omitempty"`
+	Seeded          int64            `json:"seeded_bytes,omitempty"`
+	Position        int              `json:"position,omitempty"`
 	ID              string           `json:"id"`
 	Folder          string           `json:"folder"`
 	Magnet          string           `json:"magnet,omitempty"`
@@ -43,6 +46,7 @@ type Job struct {
 	Status          string           `json:"status"`
 	Created         time.Time        `json:"created"`
 	Updated         time.Time        `json:"updated"`
+	Finished        time.Time        `json:"finished,omitzero"`
 	RetryAt         time.Time        `json:"retry_at,omitempty"`
 	Attempts        int              `json:"attempts"`
 	Error           string           `json:"error,omitempty"`
@@ -60,6 +64,8 @@ type View struct {
 	Total    int64     `json:"total_bytes"`
 	Verified int       `json:"verified_files"`
 	Files    int       `json:"files"`
+	Skipped  int       `json:"skipped_files,omitempty"`
+	Choosing bool      `json:"choosing,omitempty"`
 	Error    string    `json:"error,omitempty"`
 	RetryAt  time.Time `json:"retry_at,omitempty"`
 	Results  []Result  `json:"results,omitempty"`
@@ -76,8 +82,13 @@ type Result struct {
 }
 
 func (j *Job) View() View {
-	v := View{ID: j.ID, Name: j.Name, Status: j.Status, Folder: j.Folder, Files: len(j.Files), Error: j.Error, RetryAt: j.RetryAt}
+	v := View{ID: j.ID, Name: j.Name, Status: j.Status, Folder: j.Folder, Error: j.Error, RetryAt: j.RetryAt, Seeded: j.Seeded, Choosing: j.Choosing()}
 	for _, f := range j.Files {
+		if f.Skip {
+			v.Skipped++
+			continue
+		}
+		v.Files++
 		v.Total += f.Size
 		v.Uploaded += f.Uploaded
 		if f.Verified {
@@ -91,6 +102,10 @@ func (j *Job) View() View {
 		}
 	}
 	return v
+}
+
+func (j *Job) Choosing() bool {
+	return j.ChooseFiles && j.Status == Paused && len(j.Files) > 1
 }
 
 // Active reports whether the worker still has work for this job.

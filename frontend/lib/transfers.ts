@@ -9,7 +9,7 @@ export function parseConfig(value: unknown): RuntimeConfig {
 
 export type ArrApi = { listen: string; username: string; categories: Record<string, { folder: string; path: string }> };
 export type Settings = RuntimeConfig & {
-  upload_rate: number; download_rate: number; transfers: number; arr: ArrApi | null;
+  upload_rate: number; download_rate: number; transfers: number; seed_ratio: number; arr: ArrApi | null;
   drive_connected: boolean; arr_listening: boolean;
 };
 
@@ -18,14 +18,14 @@ function isArr(value: unknown): value is ArrApi {
     Object.values(value.categories).every(category => record(category) && typeof category.folder === "string" && typeof category.path === "string");
 }
 export function parseSettings(value: unknown, launch: RuntimeConfig | null): Settings {
-  if (!record(value) || !count(value.upload_rate) || !count(value.download_rate) || !count(value.transfers) ||
+  if (!record(value) || !count(value.upload_rate) || !count(value.download_rate) || !count(value.transfers) || typeof value.seed_ratio !== "number" ||
     (value.arr !== null && !isArr(value.arr)) || typeof value.saved !== "boolean" ||
     typeof value.drive_connected !== "boolean" || typeof value.arr_listening !== "boolean") {
     throw new Error("The downloader returned invalid settings.");
   }
   return {
     ...(value.saved || !launch ? parseConfig(value) : { default_folder: launch.default_folder, qbittorrent_url: launch.qbittorrent_url }),
-    upload_rate: value.upload_rate, download_rate: value.download_rate, transfers: value.transfers, arr: value.arr,
+    upload_rate: value.upload_rate, download_rate: value.download_rate, transfers: value.transfers, seed_ratio: value.seed_ratio, arr: value.arr,
     drive_connected: value.drive_connected, arr_listening: value.arr_listening,
   };
 }
@@ -39,7 +39,9 @@ export type Job = {
   id: string; name: string; status: string; folder: string;
   uploaded_bytes: number; total_bytes: number; verified_files: number; files: number;
   error?: string; retry_at?: string; results?: ResultFile[]; seeding?: boolean; seeded_bytes?: number;
+  skipped_files?: number; choosing?: boolean;
 };
+export type TorrentFile = { path: string; size: number; selected: boolean; verified: boolean };
 export type Folder = { id: string; name: string };
 export type Sample = { time: number; uploaded: number };
 
@@ -61,10 +63,18 @@ function isJob(value: unknown): value is Job {
     (value.retry_at === undefined || typeof value.retry_at === "string") &&
     (value.seeding === undefined || typeof value.seeding === "boolean") &&
     (value.seeded_bytes === undefined || count(value.seeded_bytes)) &&
+    (value.skipped_files === undefined || count(value.skipped_files)) &&
+    (value.choosing === undefined || typeof value.choosing === "boolean") &&
     (value.results === undefined || (Array.isArray(value.results) && value.results.every(isResult)));
 }
 export function parseJobs(value: unknown): Job[] {
   if (!Array.isArray(value) || !value.every(isJob)) throw new Error("The downloader returned an invalid transfer list.");
+  return value;
+}
+export function parseFiles(value: unknown): TorrentFile[] {
+  if (!Array.isArray(value) || !value.every((f): f is TorrentFile => record(f) && typeof f.path === "string" && count(f.size) && typeof f.selected === "boolean" && typeof f.verified === "boolean")) {
+    throw new Error("The downloader returned an invalid file list.");
+  }
   return value;
 }
 export function parseFolders(value: unknown): { files: Folder[]; truncated: boolean } {

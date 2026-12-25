@@ -93,6 +93,7 @@ func TestInvalidSettingsAreRejectedAndNotSaved(t *testing.T) {
 		"upload rate":     func(c *Settings) { c.UploadRate = MaxRate + 1 },
 		"download rate":   func(c *Settings) { c.DownloadRate = 0 },
 		"transfers":       func(c *Settings) { c.Transfers = 4 },
+		"seed ratio":      func(c *Settings) { c.SeedRatio = 101 },
 		"short password":  func(c *Settings) { c.Qbit = arrSettings("127.0.0.1:0", "short", "radarr").Qbit },
 		"no category":     func(c *Settings) { c.Qbit = arrSettings("127.0.0.1:0", "0123456789abcdef").Qbit },
 	} {

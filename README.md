@@ -32,7 +32,8 @@ the window of each transfer, not disk for the files.
 ## Features
 
 - Submit magnet links and `.torrent` files from a web dashboard or the CLI.
-- Get the original files and folder tree in Google Drive.
+- Get the original files and folder tree in Google Drive, or only the files you choose.
+- Change the queue order, limit speeds, and stop seeding at a ratio.
 - Change settings and connect Google Drive from the dashboard.
 - Verify torrent pieces before upload and Drive checksums after upload.
 - Resume interrupted uploads from saved checkpoints.

@@ -32,7 +32,7 @@ import (
 	"github.com/kacigaya/torrent-drive/internal/worker"
 )
 
-const usage = "usage: torrent-drive {authorize|submit|import-qbittorrent|status|folders|pause|retry|seed|unseed|serve|web} [options]"
+const usage = "usage: torrent-drive {authorize|submit|import-qbittorrent|status|folders|pause|retry|up|down|seed|unseed|serve|web} [options]"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -132,7 +132,7 @@ func run(args []string) error {
 		return c.print(ctx, "POST", "/import-qbittorrent", worker.QbitImport{Hash: *hash, Folder: *folder})
 	case "folders":
 		return c.print(ctx, "GET", "/folders?parent="+url.QueryEscape(*parent), nil)
-	case "pause", "retry", "seed", "unseed":
+	case "pause", "retry", "up", "down", "seed", "unseed":
 		if !jobs.ValidID(*id) {
 			return errors.New("provide --job JOB_ID")
 		}

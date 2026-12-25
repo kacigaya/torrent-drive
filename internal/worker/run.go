@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/kacigaya/torrent-drive/internal/drive"
 	"github.com/kacigaya/torrent-drive/internal/jobs"
 	"github.com/kacigaya/torrent-drive/internal/swarm"
@@ -121,6 +122,8 @@ func (s *Service) next() (*jobs.Job, error) {
 // with their upload buffers, which fits the 768 MiB worker limit.
 const maxTransfers = 3
 
+var errChooseFiles = errors.New("waiting for the file selection")
+
 func backoff(attempt int) time.Duration { return time.Duration(1<<min(attempt, 8)) * time.Second }
 
 // finishAttempt moves a job to its next state after one run.
@@ -142,7 +145,9 @@ func finishAttempt(j *jobs.Job, err error, stopping, interrupted bool, startUplo
 	}
 	switch {
 	case err == nil:
-		j.Status, j.Error = jobs.Complete, ""
+		j.Status, j.Error, j.Finished = jobs.Complete, "", time.Now().UTC()
+	case errors.Is(err, errChooseFiles):
+		j.Status, j.Error = jobs.Paused, ""
 	case errors.Is(err, swarm.ErrRecycleClient) || errors.Is(err, swarm.ErrDiscoveryRestart):
 		j.Status, j.Error = jobs.Queued, ""
 	case errors.Is(err, context.Canceled):
@@ -202,30 +207,36 @@ func (s *Service) runJob(ctx context.Context, j *jobs.Job) error {
 	}
 	if j.PeerUpload && !swarm.Private(t.Info()) {
 		s.trackSharing(j.ID, t)
+		defer func() {
+			stats := t.Stats()
+			j.Seeded += stats.BytesWrittenData.Int64()
+		}()
 	}
 	j.Name = t.Name()
 	if len(j.Files) == 0 {
-		for _, f := range t.Files() {
-			if strings.Contains(f.FileInfo().Attr, "p") {
-				continue // BEP 47 padding file
-			}
-			j.Files = append(j.Files, drive.Transfer{Path: f.Path(), Name: path.Base(f.Path()), Start: f.Offset(), Size: f.Length()})
-		}
-		if len(j.Files) == 0 {
-			return errors.New("torrent contains no ordinary files")
+		if j.Files, err = listFiles(t.Info()); err != nil {
+			return err
 		}
 		if err = s.save(j); err != nil {
 			return err
 		}
 	}
+	if j.ChooseFiles && len(j.Files) > 1 {
+		return errChooseFiles
+	}
 	if err = s.prepareFolders(ctx, j); err != nil {
 		return err
 	}
 	source := swarm.NewPieceSource(t, ram)
+	for _, f := range j.Files {
+		if !f.Skip && !f.Verified {
+			source.Want(f.Start, f.Size)
+		}
+	}
 	t.AllowDataDownload()
 	save := func() error { return s.save(j) }
 	for i := range j.Files {
-		if !j.Files[i].Verified {
+		if !j.Files[i].Verified && !j.Files[i].Skip {
 			if err = s.drive.Upload(ctx, source, &j.Files[i], save); err != nil {
 				return err
 			}
@@ -233,11 +244,29 @@ func (s *Service) runJob(ctx context.Context, j *jobs.Job) error {
 	}
 	// Check every file again, so a file changed in Drive during the job fails it.
 	for i := range j.Files {
+		if j.Files[i].Skip {
+			continue
+		}
 		if err = s.drive.Verify(ctx, &j.Files[i]); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func listFiles(info *metainfo.Info) ([]drive.Transfer, error) {
+	var files []drive.Transfer
+	for _, f := range info.UpvertedFiles() {
+		if strings.Contains(f.Attr, "p") {
+			continue // BEP 47 padding file
+		}
+		name := path.Join(append([]string{info.BestName()}, f.BestPath()...)...)
+		files = append(files, drive.Transfer{Path: name, Name: path.Base(name), Start: f.TorrentOffset, Size: f.Length})
+	}
+	if len(files) == 0 {
+		return nil, errors.New("torrent contains no ordinary files")
+	}
+	return files, nil
 }
 
 func (s *Service) trackDownload(id string) *rate.Limiter {
@@ -340,6 +369,9 @@ func (s *Service) prepareFolders(ctx context.Context, j *jobs.Job) error {
 	}
 	for i := range j.Files {
 		f := &j.Files[i]
+		if f.Skip {
+			continue
+		}
 		dir := path.Dir(f.Path)
 		var parents []string
 		for p := dir; p != "."; p = path.Dir(p) {
