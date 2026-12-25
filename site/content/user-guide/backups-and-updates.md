@@ -9,8 +9,8 @@ description: Back up Torrent Drive state and credentials, recover interrupted tr
 
 | Volume | Contents |
 | --- | --- |
-| `state` | Job JSON, torrent metadata, Drive upload offsets, and hash checkpoints. No torrent payload. |
-| `credentials` | The OAuth connection |
+| `state` | Job JSON, torrent metadata, Drive upload offsets, and hash checkpoints. Dashboard settings, with the Google connection and API password saved there. No torrent payload. |
+| `credentials` | The OAuth connection from the `authorize` command |
 | `control` | The worker's Unix socket only |
 
 ## Back up

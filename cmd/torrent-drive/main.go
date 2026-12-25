@@ -93,22 +93,22 @@ func run(args []string) error {
 	case "serve":
 		runtime.GOMAXPROCS(2)
 		debug.SetMemoryLimit(512 << 20)
-		if *uploadRate < 0 || *uploadRate > 16<<10 {
-			return errors.New("--upload-rate must be 0 to 16384 KiB/s")
-		}
 		if *vpn {
 			worker.UseVPNDNS()
 		}
-		d, err := drive.New(*oauth)
+		d, err := drive.New(worker.CredentialPath(*state), *oauth)
 		if err != nil {
 			return err
 		}
 		w := worker.New(*state, d)
-		w.UploadRate = *uploadRate
+		settings := worker.Settings{UploadRate: *uploadRate}
 		if *qbitConfig != "" {
-			if w.Qbit, err = worker.LoadQbitConfig(*qbitConfig); err != nil {
+			if settings.Qbit, err = worker.LoadQbitConfig(*qbitConfig); err != nil {
 				return err
 			}
+		}
+		if err = w.Configure(settings); err != nil {
+			return err
 		}
 		return w.Serve(ctx, *socket)
 	}

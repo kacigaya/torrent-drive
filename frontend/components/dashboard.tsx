@@ -1,19 +1,18 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { MorphIcon, type IconNode } from "morphicons/react";
-import { ArrowDownToLineIcon, FileIcon, UploadIcon, ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { ArrowDownToLineIcon, FileIcon, UploadIcon, ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, FolderIcon, PauseIcon, PlayIcon, RotateCcwIcon, SettingsIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
+import { FolderPicker } from "@/components/folder-picker";
+import { SettingsDialog } from "@/components/settings";
+import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { Card, CardPanel } from "@/components/ui/card";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Frame, FrameHeader, FramePanel, FrameTitle } from "@/components/ui/frame";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress";
 import { RadioGroupPrimitive, RadioPrimitive } from "@/components/ui/radio-group";
@@ -23,7 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToastProvider, toastManager } from "@/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
-import { api, bytes, duration, folderID, folderUrl, message, parseConfig, parseFolders, parseJobs, rate, record, type Folder, type Job, type Sample, type RuntimeConfig } from "@/lib/transfers";
+import { api, bytes, duration, folderID, folderUrl, message, parseConfig, parseJobs, parseSettings, rate, record, type Job, type Sample, type Settings } from "@/lib/transfers";
 import { cn } from "@/lib/utils";
 
 const states: Record<string, string> = { running: "Transferring", queued: "Queued", retry_wait: "Waiting to retry", paused: "Paused", failed: "Failed", complete: "Verified" };
@@ -96,11 +95,12 @@ function ThemeToggle() {
   </Tooltip>;
 }
 
-function SiteHeader({ config }: { config: RuntimeConfig | null }) {
+function SiteHeader({ settings, openSettings }: { settings: Settings | null; openSettings: () => void }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const driveUrl = config && folderUrl(config.default_folder);
+  const driveUrl = settings && folderUrl(settings.default_folder);
+  const menuItem = cn("flex items-center gap-2 rounded-md px-2 py-1.5 text-muted-foreground outline-none transition duration-200 hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none", menuOpen ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0");
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -125,19 +125,25 @@ function SiteHeader({ config }: { config: RuntimeConfig | null }) {
       <div className="flex items-center justify-between">
         <a className="flex items-center gap-2.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" href="/"><img src="/favicon.svg" width="28" height="28" alt="" className="brightness-0 dark:invert" /><span className="font-semibold tracking-tight">Torrent Drive</span></a>
         <nav aria-label="Primary" className="flex items-center gap-2">
-          {config
+          {settings
             ? <button ref={toggle} type="button" aria-expanded={menuOpen} aria-controls="mobile-menu" aria-label={menuOpen ? "Close menu" : "Open menu"} onClick={() => setMenuOpen(open => !open)} className="flex size-8 cursor-pointer items-center justify-center rounded-md border outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background sm:size-7 md:hidden"><MorphIcon icon={menuOpen ? X_ICON : MENU_ICON} className="size-4" reducedMotion="user" /></button>
             : <Skeleton className="size-8 sm:size-7 md:hidden" />}
           <ThemeToggle />
           {driveUrl
-            ? <Button variant="outline" size="sm" className="max-md:hidden" render={newTab(driveUrl)}><GoogleDriveMark />Drive folder<NewTabHint /></Button>
-            : <Skeleton className="h-7 w-28.5 max-md:hidden" />}
+            ? <>
+                <Button variant="ghost" size="sm" className="max-md:hidden" onClick={openSettings}><SettingsIcon aria-hidden="true" />Settings</Button>
+                <Button variant="outline" size="sm" className="max-md:hidden" render={newTab(driveUrl)}><GoogleDriveMark />Drive folder<NewTabHint /></Button>
+              </>
+            : <><Skeleton className="h-7 w-22.5 max-md:hidden" /><Skeleton className="h-7 w-28.5 max-md:hidden" /></>}
         </nav>
       </div>
       <div id="mobile-menu" inert={!menuOpen} className={cn("grid overflow-hidden transition-[opacity,transform] duration-300 ease-out motion-reduce:transition-none md:hidden", menuOpen ? "translate-y-0 grid-rows-[1fr] opacity-100" : "pointer-events-none -translate-y-2 grid-rows-[0fr] opacity-0")}>
         <div className="min-h-0 overflow-hidden">
           <nav aria-label="Menu" className="flex max-h-[calc(100dvh-8rem)] flex-col gap-1 overflow-y-auto pt-4 pb-1 text-sm">
-            {driveUrl && <a href={driveUrl} target="_blank" rel="noopener noreferrer" onClick={() => setMenuOpen(false)} className={cn("flex items-center gap-2 rounded-md px-2 py-1.5 text-muted-foreground outline-none transition duration-200 hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none", menuOpen ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0")}><GoogleDriveMark />Drive folder<NewTabHint /></a>}
+            {driveUrl && <>
+              <button type="button" onClick={() => { setMenuOpen(false); toggle.current?.focus(); openSettings(); }} className={cn(menuItem, "cursor-pointer text-left")}><SettingsIcon aria-hidden="true" className="size-4" />Settings</button>
+              <a href={driveUrl} target="_blank" rel="noopener noreferrer" onClick={() => setMenuOpen(false)} className={menuItem}><GoogleDriveMark />Drive folder<NewTabHint /></a>
+            </>}
           </nav>
         </div>
       </div>
@@ -362,80 +368,6 @@ function JobSection({ title, jobs, reload, connected, clearable = false }: { tit
   </section>;
 }
 
-function FolderPicker({ open, onOpenChange, choose }: { open: boolean; onOpenChange: (open: boolean) => void; choose: (folder: Folder, name: string) => void }) {
-  const [trail, setTrail] = useState<Folder[]>([{ id: "root", name: "My Drive" }]);
-  const [data, setData] = useState<{ files: Folder[]; loading: boolean; error: string; truncated: boolean }>({ files: [], loading: true, error: "", truncated: false });
-  const [attempt, setAttempt] = useState(0);
-  const [pasted, setPasted] = useState("");
-  const [pasteError, setPasteError] = useState("");
-  const current = trail[trail.length - 1];
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    setData({ files: [], loading: true, error: "", truncated: false });
-    api(`/folders?parent=${encodeURIComponent(current.id)}`, undefined, controller.signal).then(parseFolders).then(result => {
-      setData({ ...result, loading: false, error: "" });
-    }).catch(error => { if (!controller.signal.aborted) setData({ files: [], loading: false, error: message(error), truncated: false }); });
-    return () => controller.abort();
-  }, [open, current.id, attempt]);
-  function submitPasted(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const id = folderID(pasted);
-    if (!id) { setPasteError("Enter a Drive folder URL or folder ID."); return; }
-    choose({ id, name: "Selected Drive folder" }, "Selected Drive folder");
-  }
-  return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogPopup className="sm:max-w-lg">
-      <DialogHeader>
-        <DialogTitle>Choose a Drive folder</DialogTitle>
-        <DialogDescription>Open a folder, then save the transfer there.</DialogDescription>
-      </DialogHeader>
-      <DialogPanel className="grid gap-3">
-        <Breadcrumb>
-          <BreadcrumbList>
-            {trail.map((folder, index) => index === trail.length - 1
-              ? <BreadcrumbItem key={folder.id}><BreadcrumbPage>{folder.name}</BreadcrumbPage></BreadcrumbItem>
-              : <Fragment key={folder.id}><BreadcrumbItem><BreadcrumbLink render={<button type="button" onClick={() => setTrail(trail.slice(0, index + 1))} />}>{folder.name}</BreadcrumbLink></BreadcrumbItem><BreadcrumbSeparator /></Fragment>)}
-          </BreadcrumbList>
-        </Breadcrumb>
-        <div className="min-h-48 rounded-lg border" aria-busy={data.loading}>
-          {data.loading
-            ? <div className="grid gap-1 p-1" role="status" aria-label="Loading Drive folders">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-9 rounded-md" />)}</div>
-            : data.error
-              ? <Empty className="py-8"><EmptyHeader><EmptyTitle>Drive folders did not load</EmptyTitle><EmptyDescription>{data.error}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" size="sm" onClick={() => setAttempt(attempt + 1)}>Try again</Button></EmptyContent></Empty>
-              : data.files.length
-                ? <ul className="grid grid-cols-1 gap-0.5 p-1">{data.files.map(folder => <li key={folder.id} className="min-w-0">
-                    <Button variant="ghost" className="w-full min-w-0 justify-start font-normal" title={folder.name} onClick={() => setTrail([...trail, folder])}><FolderIcon aria-hidden="true" className="text-muted-foreground" /><span className="min-w-0 flex-1 truncate text-left">{folder.name}</span><ChevronRightIcon aria-hidden="true" className="text-muted-foreground" /></Button>
-                  </li>)}</ul>
-                : <Empty className="py-8"><EmptyHeader><EmptyTitle>No subfolders</EmptyTitle><EmptyDescription>Save to {current.name}, or go back.</EmptyDescription></EmptyHeader></Empty>}
-        </div>
-        {data.truncated && <p className="text-muted-foreground text-xs">Showing the first 1,000 folders. Paste a folder URL if yours is missing.</p>}
-        <Collapsible>
-          <CollapsibleTrigger className="group flex min-h-8 items-center gap-1 rounded-md text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            <ChevronRightIcon aria-hidden="true" className="size-4 transition-transform group-data-panel-open:rotate-90 motion-reduce:transition-none" />Paste a folder URL
-          </CollapsibleTrigger>
-          <CollapsiblePanel>
-            <form onSubmit={submitPasted} noValidate className="mt-2 flex items-start gap-2">
-              <Field invalid={Boolean(pasteError)} className="flex-1">
-                <FieldLabel className="sr-only">Folder URL or ID</FieldLabel>
-                <Input value={pasted} onChange={event => { setPasted(event.target.value); setPasteError(""); }} placeholder="https://drive.google.com/drive/folders/…" autoComplete="off" spellCheck={false} className="font-mono" />
-                {pasteError && <FieldError match>{pasteError}</FieldError>}
-              </Field>
-              <Button type="submit" variant="outline">Use URL</Button>
-            </form>
-          </CollapsiblePanel>
-        </Collapsible>
-      </DialogPanel>
-      <DialogFooter>
-        <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
-        <Button disabled={current.id === "root" || data.loading} onClick={() => choose(current, trail.slice(1).map(f => f.name).join(" / "))}>
-          {current.id === "root" ? "Open a folder first" : `Save to ${current.name}`}
-        </Button>
-      </DialogFooter>
-    </DialogPopup>
-  </Dialog>;
-}
-
 function fileData(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -446,11 +378,12 @@ function fileData(file: File): Promise<string> {
   });
 }
 
-function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>; defaultFolder: string }) {
+function SubmissionForm({ reload, defaultFolder, uploads }: { reload: () => Promise<void>; defaultFolder: string; uploads: boolean }) {
   const [mode, setMode] = useState("magnet");
   const [magnet, setMagnet] = useState("");
-  const [folder, setFolder] = useState(defaultFolder);
-  const [folderName, setFolderName] = useState(defaultFolder ? "Default Drive folder" : "Choose a folder");
+  const [chosen, setChosen] = useState<{ id: string; name: string } | null>(null);
+  const folder = chosen?.id ?? defaultFolder;
+  const folderName = chosen?.name ?? (defaultFolder ? "Default Drive folder" : "Choose a folder");
   const [picking, setPicking] = useState(false);
   const [discovery, setDiscovery] = useState(false);
   const [peerUpload, setPeerUpload] = useState(false);
@@ -482,7 +415,7 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
     setPending(true);
     try {
       const source = mode === "file" && file ? { torrent: await fileData(file) } : { magnet: magnet.trim() };
-      const job = await api("/jobs", { folder: id, public_discovery: discovery, peer_upload: peerUpload, ...source });
+      const job = await api("/jobs", { folder: id, public_discovery: discovery, peer_upload: uploads && peerUpload, ...source });
       if (!record(job) || typeof job.id !== "string") throw new Error("The submission returned no job ID.");
       setMagnet(""); setFile(null); setDiscovery(false); setPeerUpload(false);
       toastManager.add({ type: "success", title: "Transfer added", description: `Files go to ${folderName}.` });
@@ -542,7 +475,7 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
             <span className="grid min-w-0 flex-1 gap-0.5 leading-snug"><span className="text-muted-foreground text-xs">Google Drive</span><span className="truncate font-medium">{folderName}</span></span>
             <span className="text-muted-foreground text-xs">Change</span>
           </Button>
-          <FolderPicker open={picking} onOpenChange={setPicking} choose={(chosen, name) => { setFolder(chosen.id); setFolderName(name); setPicking(false); setSubmitError(""); }} />
+          <FolderPicker open={picking} onOpenChange={setPicking} choose={({ id }, name) => { setChosen({ id, name }); setPicking(false); setSubmitError(""); }} />
         </div>
 
         <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
@@ -556,9 +489,9 @@ function SubmissionForm({ reload, defaultFolder }: { reload: () => Promise<void>
         <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
           <div className="grid gap-1">
             <Label htmlFor={peerUploadId}>Upload to peers</Label>
-            <p className="text-muted-foreground text-xs">Shares pieces with peers while the transfer runs. Off for private torrents. Uploading can drop peers and slow the download.</p>
+            <p className="text-muted-foreground text-xs">Shares pieces with peers while the transfer runs. Off for private torrents. Uploading can drop peers and slow the download.{!uploads && " The upload limit in Settings is 0."}</p>
           </div>
-          <Switch id={peerUploadId} checked={peerUpload} onCheckedChange={setPeerUpload} disabled={pending} />
+          <Switch id={peerUploadId} checked={uploads && peerUpload} onCheckedChange={setPeerUpload} disabled={pending || !uploads} />
         </div>
 
         <Button type="submit" size="lg" className="w-full" loading={pending}><ArrowDownToLineIcon aria-hidden="true" />Start transfer</Button>
@@ -632,13 +565,18 @@ function LoadingDashboard({ error }: { error: string }) {
 }
 
 export default function Dashboard() {
-  const [config, setConfig] = useState<RuntimeConfig | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
+  const update = useCallback((value: unknown) => setSettings(previous => parseSettings(value, previous)), []);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
-      try { setConfig(parseConfig(await api("/config", undefined, controller.signal))); }
+      try {
+        const [config, saved] = await Promise.all([api("/config", undefined, controller.signal), api("/settings", undefined, controller.signal)]);
+        setSettings(parseSettings(saved, parseConfig(config)));
+      }
       catch (failure) {
         if (!controller.signal.aborted) { setError(message(failure)); timer = setTimeout(load, 3000); }
       }
@@ -646,14 +584,16 @@ export default function Dashboard() {
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
   }, []);
+  const openSettings = () => setEditing(true);
   return <>
     <a className="fixed top-3 left-5 z-30 -translate-y-[180%] rounded-lg border-2 border-ring bg-background px-4 py-3 focus:translate-y-0" href="#main-content">Skip to content</a>
-    <SiteHeader config={config} />
-    {config ? <DashboardContent config={config} /> : <LoadingDashboard error={error} />}
+    <SiteHeader settings={settings} openSettings={openSettings} />
+    {settings ? <DashboardContent settings={settings} openSettings={openSettings} /> : <LoadingDashboard error={error} />}
+    {settings && <SettingsDialog open={editing} onOpenChange={setEditing} settings={settings} update={update} />}
   </>;
 }
 
-function DashboardContent({ config }: { config: RuntimeConfig }) {
+function DashboardContent({ settings, openSettings }: { settings: Settings; openSettings: () => void }) {
   const { jobs, speeds, connected, error, reload } = useTransfers();
   useStatusToasts(jobs);
   const running = jobs?.filter(job => job.status === "running") ?? [];
@@ -673,6 +613,7 @@ function DashboardContent({ config }: { config: RuntimeConfig }) {
       {jobs && <p className="mt-2 text-muted-foreground tabular-nums">{active.length ? `${active.length} in progress · ${bytes(remaining)} left` : "Nothing in progress"}</p>}
       <noscript><p className="mt-6 rounded-lg border p-4 text-sm">Enable JavaScript to view progress and submit torrents.</p></noscript>
       {error && <Alert variant="warning" className="mt-6"><AlertDescription>{error} {jobs ? "Showing the last saved progress." : "This page reconnects automatically."}</AlertDescription></Alert>}
+      {!settings.drive_connected && <Alert variant="warning" className="mt-6"><TriangleAlertIcon aria-hidden="true" /><AlertDescription>Google Drive is not connected. Transfers wait until you connect it.</AlertDescription><AlertAction><Button variant="outline" size="sm" onClick={openSettings}>Connect Google Drive</Button></AlertAction></Alert>}
 
       <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_23rem]">
         <div className="grid min-w-0 gap-6">
@@ -691,14 +632,14 @@ function DashboardContent({ config }: { config: RuntimeConfig }) {
           {queued.length > 0 && <JobSection title="Up next" jobs={queued} reload={reload} connected={connected} />}
           {completed.length > 0 && <JobSection title="In Google Drive" jobs={completed} reload={reload} connected={connected} clearable />}
         </div>
-        <SubmissionForm reload={reload} defaultFolder={config.default_folder} />
+        <SubmissionForm reload={reload} defaultFolder={settings.default_folder} uploads={settings.upload_rate > 0} />
       </div>
     </main>
     <footer className="mx-auto flex w-full max-w-6xl flex-col gap-2 border-t px-5 py-6 text-muted-foreground text-sm sm:flex-row sm:items-center sm:justify-between sm:px-8">
       <p>Made with Next.js and Go</p>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        {config.qbittorrent_url && <a href={config.qbittorrent_url} target="_blank" rel="noopener noreferrer" className="hover:text-foreground hover:underline">qBittorrent<NewTabHint /></a>}
-        <a href={folderUrl(config.default_folder)} target="_blank" rel="noopener noreferrer" className="hover:text-foreground hover:underline">Google Drive<NewTabHint /></a>
+        {settings.qbittorrent_url && <a href={settings.qbittorrent_url} target="_blank" rel="noopener noreferrer" className="hover:text-foreground hover:underline">qBittorrent<NewTabHint /></a>}
+        <a href={folderUrl(settings.default_folder)} target="_blank" rel="noopener noreferrer" className="hover:text-foreground hover:underline">Google Drive<NewTabHint /></a>
         <a href="https://github.com/kacigaya/torrent-drive" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 hover:text-foreground hover:underline"><GitHubMark />GitHub<NewTabHint /></a>
       </div>
     </footer>

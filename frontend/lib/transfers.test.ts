@@ -1,10 +1,23 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { api, folderID, folderUrl, parseConfig, parseFolders, parseJobs, rate } from "./transfers";
+import { api, folderID, folderUrl, parseConfig, parseFolders, parseJobs, parseSettings, parseSignIn, rate } from "./transfers";
 
 test("runtime settings support a fresh self-hosted installation", () => {
   expect(parseConfig({ default_folder: "", qbittorrent_url: "" })).toEqual({ default_folder: "", qbittorrent_url: "" });
   expect(folderUrl("")).toBe("https://drive.google.com/drive/u/0/my-drive");
   expect(() => parseConfig({ default_folder: 123 })).toThrow();
+});
+
+test("saved settings replace the launch values", () => {
+  const launch = { default_folder: "launch", qbittorrent_url: "https://launch.example" };
+  const value = { default_folder: "", qbittorrent_url: "", upload_rate: 0, download_rate: 256, transfers: 1, arr: null, saved: false, drive_connected: false, arr_listening: false };
+  expect(parseSettings(value, launch).default_folder).toBe("launch");
+  expect(parseSettings({ ...value, saved: true }, launch)).toMatchObject({ default_folder: "", qbittorrent_url: "", transfers: 1 });
+  expect(() => parseSettings({ ...value, arr: { listen: "127.0.0.1:8090", username: "arr", categories: { radarr: {} } } }, launch)).toThrow();
+});
+
+test("opens only Google sign-in links", () => {
+  expect(parseSignIn({ url: "https://accounts.google.com/o/oauth2/auth?state=x" })).toContain("state=x");
+  for (const url of ["javascript:alert(1)", "https://accounts.google.com.evil.test/", 1]) expect(() => parseSignIn({ url })).toThrow();
 });
 
 test("retains worker validation errors and gateway JSON errors", async () => {

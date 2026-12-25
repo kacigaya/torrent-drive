@@ -75,7 +75,8 @@ func TestFinishedJobSeedsFromDrive(t *testing.T) {
 	if err := s.startSeeding(ctx, j.ID); err == nil {
 		t.Fatal("seeding started while worker uploads are off")
 	}
-	s.uploads = rate.NewLimiter(rate.Inf, 1<<20)
+	s.settings.UploadRate = 1024
+	s.uploads.SetLimit(rate.Inf)
 	defer s.seeds.close()
 	if err := os.Chmod(s.store.Dir, 0o500); err != nil {
 		t.Fatal(err)

@@ -82,7 +82,6 @@ func (s *seeds) start(ctx context.Context, j *jobs.Job, metadata []byte, limiter
 		config.UploadRateLimiter = limiter
 		config.EstablishedConnsPerTorrent = 8
 		config.MaxAllocPeerRequestDataPerConn = 256 << 10
-		s.cache.reads.SetLimit(2 * limiter.Limit() / seedBlock)
 		if s.client, err = torrent.NewClient(config); err != nil {
 			return errors.New("cannot start seeding torrent client")
 		}

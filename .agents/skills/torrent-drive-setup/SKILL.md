@@ -50,7 +50,9 @@ pages are in `site/content/` in this repository.
    docker compose build
    ```
 
-3. **Set `.env`.** Ask the user only for values they want to change:
+3. **Set `.env`.** Ask the user only for values they want to change. The user can
+   change the last three later in the dashboard **Settings**, and saved values
+   there replace them:
 
    | Key | Default | Notes |
    | --- | --- | --- |
@@ -69,7 +71,8 @@ pages are in `site/content/` in this repository.
 
    Wait until `secrets/client.json` exists. Do not read its contents.
 
-5. **Authorize.** On a remote server, the user must first open this tunnel from
+5. **Authorize.** The user can skip this step and connect in the dashboard
+   **Settings** after step 6, without a tunnel. In the terminal, on a remote server, the user must first open this tunnel from
    their own computer and keep it open:
 
    ```bash
@@ -119,13 +122,13 @@ pages are in `site/content/` in this repository.
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `cannot read OAuth credentials` | Authorization not done. Run step 5. |
+| "Google Drive is not connected" | Authorization not done. Run step 5, or connect in the dashboard **Settings**. |
 | Worker says swap is enabled | The container has no zero-swap limit. Use the provided Compose files unchanged. |
 | Dashboard `421` or `403` | `ORIGIN` does not match the browser URL or port. Fix `.env`, then `docker compose up -d`. |
 | Dashboard `503` | The worker is down or restarting. Check `docker compose logs --tail 50 worker`. |
 | Worker exits with code 75 | Normal memory refresh. Docker restarts it and the job resumes. |
 | Magnet stays without metadata | Private tracker. Submit the `.torrent` file instead. |
-| `invalid_grant` or refresh errors | Testing-mode token expired. Move the old OAuth file aside in the `credentials` volume and authorize again. |
+| `invalid_grant` or refresh errors | Testing-mode token expired. Click **Reconnect** in the dashboard **Settings**. |
 
 Read logs with `docker compose logs --tail 50 worker web`. Logs never include
 tokens or tracker URLs. Do not paste credentials from `.env` into reports.

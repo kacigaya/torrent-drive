@@ -15,9 +15,10 @@ import (
 	"github.com/kacigaya/torrent-drive/internal/drive"
 	"github.com/kacigaya/torrent-drive/internal/jobs"
 	"github.com/kacigaya/torrent-drive/internal/swarm"
+	"golang.org/x/time/rate"
 )
 
-// loop runs up to maxTransfers jobs until ctx ends. It returns an error when
+// loop runs up to settings.Transfers jobs until ctx ends. It returns an error when
 // job state cannot be saved, or swarm.ErrRecycleClient to request a restart.
 // Before it returns, it stops the other transfers and saves them as queued.
 func (s *Service) loop(ctx context.Context) error {
@@ -27,7 +28,7 @@ func (s *Service) loop(ctx context.Context) error {
 	running := 0
 	var failure error
 	for ctx.Err() == nil {
-		if running < maxTransfers {
+		if running < s.currentSettings().Transfers {
 			j, jobCtx, err := s.claim(ctx)
 			if err != nil {
 				failure = err
@@ -67,7 +68,7 @@ func (s *Service) claim(ctx context.Context) (*jobs.Job, context.Context, error)
 	if err != nil {
 		return nil, nil, errors.New("cannot read job state; worker stopped")
 	}
-	if j == nil {
+	if _, connected := s.drive.Credential(); j == nil || !connected || s.connecting {
 		return nil, nil, nil
 	}
 	j.Status, j.Error = jobs.Running, ""
@@ -173,8 +174,9 @@ func (s *Service) runJob(ctx context.Context, j *jobs.Job) error {
 	config := swarm.NewClientConfig(ram)
 	config.NoDHT = !allowPublic
 	config.DisablePEX = !allowPublic
-	upload := j.PeerUpload && s.uploads != nil
-	if upload {
+	config.DownloadRateLimiter = s.trackDownload(j.ID)
+	defer s.untrack(j.ID)
+	if j.PeerUpload {
 		config.NoUpload = false
 		config.UploadRateLimiter = s.uploads
 	}
@@ -198,8 +200,8 @@ func (s *Service) runJob(ctx context.Context, j *jobs.Job) error {
 	if !knownMetadata && allowPublic && swarm.Private(t.Info()) {
 		return swarm.ErrDiscoveryRestart
 	}
-	if upload && !swarm.Private(t.Info()) {
-		t.AllowDataUpload()
+	if j.PeerUpload && !swarm.Private(t.Info()) {
+		s.trackSharing(j.ID, t)
 	}
 	j.Name = t.Name()
 	if len(j.Files) == 0 {
@@ -236,6 +238,29 @@ func (s *Service) runJob(ctx context.Context, j *jobs.Job) error {
 		}
 	}
 	return nil
+}
+
+func (s *Service) trackDownload(id string) *rate.Limiter {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.downloads[id] = rate.NewLimiter(rate.Limit(s.settings.DownloadRate<<10), 64<<10)
+	return s.downloads[id]
+}
+
+func (s *Service) trackSharing(id string, t *torrent.Torrent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sharing[id] = t
+	if s.settings.UploadRate > 0 {
+		t.AllowDataUpload()
+	}
+}
+
+func (s *Service) untrack(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.downloads, id)
+	delete(s.sharing, id)
 }
 
 // loadTorrent adds the job's torrent and saves its metadata, so a magnet

@@ -24,6 +24,7 @@ import (
 
 	"github.com/kacigaya/torrent-drive/internal/drive"
 	"github.com/kacigaya/torrent-drive/internal/jobs"
+	"github.com/kacigaya/torrent-drive/internal/worker"
 )
 
 // dist is the static Next.js export. Build it with `bun run build` in frontend/.
@@ -58,14 +59,11 @@ func Handler(config Config) (http.Handler, error) {
 	if public.Scheme != "https" && !(public.Scheme == "http" && net.ParseIP(public.Hostname()).IsLoopback()) {
 		return nil, errors.New("dashboard requires HTTPS or a loopback development origin")
 	}
-	if config.DefaultFolder != "" && (!drive.ValidID(config.DefaultFolder) || config.DefaultFolder == "root") {
+	if config.DefaultFolder != "" && !worker.ValidFolder(config.DefaultFolder) {
 		return nil, errors.New("default folder must be a Google Drive folder ID")
 	}
-	if config.QBittorrentURL != "" {
-		qbit, err := url.Parse(config.QBittorrentURL)
-		if err != nil || qbit.Host == "" || qbit.User != nil || (qbit.Scheme != "http" && qbit.Scheme != "https") || qbit.RawQuery != "" || qbit.Fragment != "" {
-			return nil, errors.New("qBittorrent link must be an HTTP(S) URL without credentials or query parameters")
-		}
+	if config.QBittorrentURL != "" && !worker.ValidLink(config.QBittorrentURL) {
+		return nil, errors.New("qBittorrent link must be an HTTP(S) URL without credentials or query parameters")
 	}
 	page, err := assets.ReadFile("dist/index.html")
 	if err != nil {
@@ -222,7 +220,7 @@ func allowedWebAPI(r *http.Request) bool {
 	if r.URL.RawPath != "" {
 		return false
 	}
-	if r.Method == http.MethodGet && r.URL.Path == "/api/jobs" {
+	if r.Method == http.MethodGet && (r.URL.Path == "/api/jobs" || r.URL.Path == "/api/settings") {
 		return r.URL.RawQuery == ""
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/api/folders" {
@@ -232,7 +230,8 @@ func allowedWebAPI(r *http.Request) bool {
 	if r.Method != http.MethodPost || r.URL.RawQuery != "" {
 		return false
 	}
-	if r.URL.Path == "/api/jobs" || r.URL.Path == "/api/jobs/clear-completed" {
+	switch r.URL.Path {
+	case "/api/jobs", "/api/jobs/clear-completed", "/api/settings", "/api/drive/connect", "/api/drive/finish":
 		return true
 	}
 	parts := strings.Split(r.URL.Path, "/")

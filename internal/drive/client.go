@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -60,39 +61,81 @@ type Credential struct {
 	Token        oauth2.Token `json:"token"`
 }
 
+func (c Credential) valid() bool {
+	return c.ClientID != "" && c.ClientSecret != "" && c.Token.RefreshToken != ""
+}
+
+type connection struct {
+	http       *http.Client
+	credential Credential
+}
+
 type Client struct {
-	http    *http.Client
-	base    string
-	upload  string
-	limiter *rate.Limiter
+	connection atomic.Pointer[connection]
+	base       string
+	upload     string
+	limiter    *rate.Limiter
 	// Tests replace delays without changing retry or acknowledgement logic.
 	pause        func(context.Context, time.Duration) error
 	allowTestURL bool
 }
 
-// New loads OAuth credentials and returns a client that refreshes its token.
-func New(credentialPath string) (*Client, error) {
-	b, err := os.ReadFile(credentialPath)
-	if err != nil {
-		return nil, errors.New("cannot read OAuth credentials")
+// New loads the first credentials file that exists and returns a client that
+// refreshes its token. Without a file, the client waits for Connect.
+func New(credentialPaths ...string) (*Client, error) {
+	client := newClient()
+	for _, path := range credentialPaths {
+		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, errors.New("cannot read OAuth credentials")
+		}
+		var c Credential
+		if json.Unmarshal(b, &c) != nil || !c.valid() {
+			return nil, errors.New("OAuth credentials require client_id, client_secret, and a refresh token")
+		}
+		client.Connect(c)
+		break
 	}
-	var c Credential
-	if json.Unmarshal(b, &c) != nil || c.ClientID == "" || c.ClientSecret == "" || c.Token.RefreshToken == "" {
-		return nil, errors.New("OAuth credentials require client_id, client_secret, and a refresh token")
-	}
+	return client, nil
+}
+
+func newClient() *Client {
+	return &Client{base: "https://www.googleapis.com/drive/v3", upload: "https://www.googleapis.com/upload/drive/v3", limiter: rate.NewLimiter(16<<20, 64<<10), pause: sleep}
+}
+
+func (c *Client) Connect(credential Credential) {
 	base := &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, base)
-	config := oauth2.Config{ClientID: c.ClientID, ClientSecret: c.ClientSecret, Endpoint: endpoints.Google}
-	client := config.Client(ctx, &c.Token)
+	config := oauth2.Config{ClientID: credential.ClientID, ClientSecret: credential.ClientSecret, Endpoint: endpoints.Google}
+	client := config.Client(ctx, &credential.Token)
 	client.Timeout = 2 * time.Minute
 	client.CheckRedirect = base.CheckRedirect
-	return &Client{http: client, base: "https://www.googleapis.com/drive/v3", upload: "https://www.googleapis.com/upload/drive/v3", limiter: rate.NewLimiter(16<<20, 64<<10), pause: sleep}, nil
+	c.connection.Store(&connection{client, credential})
+}
+
+func (c *Client) Credential() (Credential, bool) {
+	if connection := c.connection.Load(); connection != nil {
+		return connection.credential, true
+	}
+	return Credential{}, false
+}
+
+func CheckAccess(ctx context.Context, credential Credential) error {
+	client := newClient()
+	client.Connect(credential)
+	_, err := client.Folders(ctx, "root")
+	return err
 }
 
 // NewForTest points a client at a fake server that serves /drive and /upload.
 // It skips retry delays and accepts upload sessions on that server.
 func NewForTest(serverURL string, client *http.Client) *Client {
-	return &Client{http: client, base: serverURL + "/drive", upload: serverURL + "/upload", allowTestURL: true, pause: func(context.Context, time.Duration) error { return nil }}
+	c := &Client{base: serverURL + "/drive", upload: serverURL + "/upload", allowTestURL: true, pause: func(context.Context, time.Duration) error { return nil }}
+	c.connection.Store(&connection{http: client})
+	return c
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
@@ -166,6 +209,10 @@ func (r *throttledReader) Read(b []byte) (int, error) {
 // request retries transient failures. Upload bodies are never replayed here,
 // because the caller must first ask Drive how many bytes it kept.
 func (c *Client) request(ctx context.Context, method, target string, body []byte, headers http.Header) (reply, error) {
+	connection := c.connection.Load()
+	if connection == nil {
+		return reply{}, errors.New("Google Drive is not connected; connect it in the dashboard settings")
+	}
 	for attempt := 0; attempt < 6; attempt++ {
 		var reader io.Reader = bytes.NewReader(body)
 		if method == "PUT" && len(body) > 0 && c.limiter != nil {
@@ -181,7 +228,7 @@ func (c *Client) request(ctx context.Context, method, target string, body []byte
 			r.Header = make(http.Header)
 		}
 		r.Header.Set("User-Agent", "torrent-drive/1")
-		response, err := c.http.Do(r)
+		response, err := connection.http.Do(r)
 		if err == nil {
 			data, readErr := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 			response.Body.Close()

@@ -38,7 +38,7 @@ func TestWorkerStateFailureStopsService(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "broken.json"), []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := New(dir, nil)
+	s := New(dir, &drive.Client{})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	err := s.Serve(ctx, testControlSocket(t))
@@ -99,7 +99,7 @@ func TestPauseDuringRefreshStaysPaused(t *testing.T) {
 }
 
 func TestPrivateAndUnknownTorrentsDisablePublicDiscovery(t *testing.T) {
-	s := New(t.TempDir(), nil)
+	s := New(t.TempDir(), &drive.Client{})
 	j := &jobs.Job{ID: jobs.NewID()}
 	if allow, known, err := s.discoveryPolicy(j); err != nil || allow || known {
 		t.Fatal("unknown magnet enabled public discovery")
@@ -137,7 +137,7 @@ func TestPrivateAndUnknownTorrentsDisablePublicDiscovery(t *testing.T) {
 }
 
 func TestTrackerlessMagnetRequiresPublicDiscoveryOptIn(t *testing.T) {
-	s := New(t.TempDir(), nil)
+	s := New(t.TempDir(), &drive.Client{})
 	magnet := "magnet:?xt=urn:btih:0123456789012345678901234567890123456789"
 	if _, err := s.Submit(Submission{Folder: "parent-id", Magnet: magnet}); err == nil {
 		t.Fatal("trackerless private-safe magnet queued without discovery")
@@ -148,12 +148,12 @@ func TestTrackerlessMagnetRequiresPublicDiscoveryOptIn(t *testing.T) {
 }
 
 func TestPeerUploadRequiresWorkerUploadRate(t *testing.T) {
-	s := New(t.TempDir(), nil)
+	s := New(t.TempDir(), &drive.Client{})
 	req := Submission{Folder: "parent-id", Magnet: "magnet:?xt=urn:btih:0123456789012345678901234567890123456789&tr=http%3A%2F%2Ftracker.invalid%2Fannounce", PeerUpload: true}
 	if _, err := s.Submit(req); err == nil {
 		t.Fatal("peer upload queued while worker uploads are off")
 	}
-	s.UploadRate = 64
+	s.settings.UploadRate = 64
 	j, err := s.Submit(req)
 	if err != nil || !j.PeerUpload {
 		t.Fatal("peer upload opt-in not saved", err)
@@ -250,7 +250,7 @@ func TestControlledRefreshStopsAndResumesFromDriveCheckpoint(t *testing.T) {
 func TestClearRemovesInactiveJobs(t *testing.T) {
 	dir := t.TempDir()
 	store := jobs.Store{Dir: dir}
-	s := New(dir, nil)
+	s := New(dir, &drive.Client{})
 	done1, done2, queued, paused := &jobs.Job{ID: jobs.NewID(), Status: "complete"}, &jobs.Job{ID: jobs.NewID(), Status: "complete"}, &jobs.Job{ID: jobs.NewID(), Status: "queued"}, &jobs.Job{ID: jobs.NewID(), Status: "paused"}
 	for _, j := range []*jobs.Job{done1, done2, queued, paused} {
 		if err := store.Save(j); err != nil {
@@ -289,7 +289,7 @@ func TestClearRemovesInactiveJobs(t *testing.T) {
 }
 
 func TestQueueLimitIgnoresFinishedJobs(t *testing.T) {
-	s := New(t.TempDir(), nil)
+	s := New(t.TempDir(), &drive.Client{})
 	save := func(count int, status string) {
 		for range count {
 			if err := s.store.Save(&jobs.Job{ID: jobs.NewID(), Status: status}); err != nil {

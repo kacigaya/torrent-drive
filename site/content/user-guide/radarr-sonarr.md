@@ -16,8 +16,26 @@ Radarr and Sonarr must see the Drive folders on disk, for example through an
 
 1. Create one Drive folder for each app, inside the mounted part of your Drive.
    Keep them outside the Radarr and Sonarr library folders.
-2. Get the folder IDs with `torrent-drive folders --parent PARENT_ID`.
-3. Save a private config file that only the worker can read:
+2. In the dashboard, open **Settings** and turn on **Radarr and Sonarr**. Enter a
+   listen address that they can reach, a username, and a password of 16 or more
+   characters.
+3. For each category, choose its Drive folder. Then enter the same folder as
+   Radarr or Sonarr sees it. Save.
+4. In Radarr and Sonarr, add a **qBittorrent** download client. Enter the host,
+   port, username, password, and category. Leave the post-import category empty,
+   keep both priorities on **Last**, and keep **Remove Completed** on.
+
+If the worker cannot use a saved address after a restart, it tries again every
+15 seconds, and Settings shows a warning. The bundled Compose files do not
+publish a port for this API.
+
+## Use a config file instead
+
+A config file sets the API before the first save in Settings. After that, the
+saved settings replace it.
+
+1. Get the folder IDs with `torrent-drive folders --parent PARENT_ID`.
+2. Save a private config file that only the worker can read:
 
    ```json
    {
@@ -33,17 +51,12 @@ Radarr and Sonarr must see the Drive folders on disk, for example through an
 
    `path` is the same folder as Radarr or Sonarr sees it. `listen` needs an IP
    address that they can reach.
-4. Start the worker with `--qbittorrent-api /path/to/config.json`.
-5. In Radarr and Sonarr, add a **qBittorrent** download client. Enter the host,
-   port, username, password, and category. Leave the post-import category empty,
-   keep both priorities on **Last**, and keep **Remove Completed** on.
-
-The bundled Compose files do not turn on this API.
+3. Start the worker with `--qbittorrent-api /path/to/config.json`.
 
 ## What to expect
 
 - The API uses plain HTTP. Keep it on loopback or a private network.
-- Only the categories in the config file exist. Transfers from the dashboard or
+- Only the categories that you configure exist. Transfers from the dashboard or
   the CLI do not appear in Radarr or Sonarr.
 - A finished transfer is reported as moving for two minutes, so the mount can
   list all its files before the import.
