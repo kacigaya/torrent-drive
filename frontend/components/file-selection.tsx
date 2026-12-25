@@ -81,6 +81,6 @@ function SelectionForm({ id, starts, reload, close }: { id: string; starts: bool
 
 export function FileSelection({ open, onOpenChange, id, starts, reload }: { open: boolean; onOpenChange: (open: boolean) => void; id: string; starts: boolean; reload: () => Promise<void> }) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogPopup className="sm:max-w-xl"><SelectionForm id={id} starts={starts} reload={reload} close={() => onOpenChange(false)} /></DialogPopup>
+    <DialogPopup className="sm:max-w-xl"><SelectionForm key={id} id={id} starts={starts} reload={reload} close={() => onOpenChange(false)} /></DialogPopup>
   </Dialog>;
 }
