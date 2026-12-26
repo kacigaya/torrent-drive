@@ -24,20 +24,18 @@
   <a href="https://kacigaya.github.io/torrent-drive/docs/reference/limits/">Limits</a>
 </p>
 
-Torrent Drive downloads torrents straight into Google Drive. Each transfer
-fetches verified pieces into a fixed RAM window and streams them with resumable
-uploads. Up to three transfers run at once. Your server needs 64 MiB of RAM for
-the window of each transfer, not disk for the files.
+Each transfer streams verified pieces to Google Drive through a fixed 64 MiB
+RAM window. Up to three transfers run at once.
 
 ## Features
 
 - Submit magnet links and `.torrent` files from a web dashboard or the CLI.
-- Get the original files and folder tree in Google Drive, or only the files you choose.
+- Keep the original folder tree, or choose only some files.
 - Change the queue order, limit speeds, and stop seeding at a ratio.
-- Change settings and connect Google Drive from the dashboard.
+- Connect Google Drive and change settings from the dashboard.
 - Verify torrent pieces before upload and Drive checksums after upload.
 - Resume interrupted uploads from saved checkpoints.
-- Work as a download client for Radarr and Sonarr, through a
+- Connect Radarr and Sonarr through a
   [qBittorrent-compatible API](https://kacigaya.github.io/torrent-drive/docs/user-guide/radarr-sonarr/).
 - Run with Docker Compose on Linux ARM64 and AMD64, with an optional VPN.
 
@@ -58,9 +56,8 @@ Open <http://127.0.0.1:8080>. The [quick start guide](https://kacigaya.github.io
 explains each step, including [Google OAuth](https://kacigaya.github.io/torrent-drive/docs/getting-started/google-oauth/)
 and [remote servers](https://kacigaya.github.io/torrent-drive/docs/user-guide/remote-access/).
 
-AI coding agents can set it up for you with the
+AI coding agents can set it up with the
 [`torrent-drive-setup` skill](.agents/skills/torrent-drive-setup/SKILL.md).
-It is also linked from `.claude/skills/` and `.codex/skills/`.
 
 The dashboard has no login. Keep it on loopback or behind an authenticated
 proxy. Read [SECURITY.md](SECURITY.md).
